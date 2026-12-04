@@ -1,0 +1,17 @@
+{
+  "name": "canna_lp_portal_v2",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+  "watch:css": "npx @tailwindcss/cli -i ./static/src/input.css -o ./static/css/portal.css --watch",
+  "build:css": "npx @tailwindcss/cli -i ./static/src/input.css -o ./static/css/portal.css --minify"
+},
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.3.5",
+    "tailwindcss": "^4.3.5"
+  }
+}
