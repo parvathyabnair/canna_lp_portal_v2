@@ -1,9 +1,24 @@
-from django.test import TestCase
+import io
+import tempfile
+import zipfile
+
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 
-from .models import Country, LegalEntity, User
+from .models import (
+    Batch,
+    Country,
+    Document,
+    DocumentType,
+    LegalEntity,
+    Product,
+    ProductCategory,
+    ProductPackaging,
+    User,
+)
 from .tokens import invitation_token_generator
 
 
@@ -145,3 +160,235 @@ class CustomerSignupTests(TestCase):
         self.assertContains(response, "An account with this email address already exists.")
         self.invited_user.refresh_from_db()
         self.assertFalse(self.invited_user.has_usable_password())
+
+
+class CustomerPortalViewsTests(TestCase):
+    """Tests for approved LP customer views: Dashboard, Products, Documents, Batches, Profile."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp_dir.cleanup)
+        self.media_override = override_settings(MEDIA_ROOT=self.temp_dir.name)
+        self.media_override.enable()
+        self.addCleanup(self.media_override.disable)
+
+        self.entity_ca = LegalEntity.objects.create(code="CANNA_CA", name="CANNA Canada Corp.")
+        self.entity_de = LegalEntity.objects.create(code="CANNA_DE", name="CANNA Deutschland GmbH")
+
+        self.country_ca = Country.objects.create(code="CA", name="Canada", legal_entity=self.entity_ca)
+        self.country_de = Country.objects.create(code="DE", name="Germany", legal_entity=self.entity_de)
+
+        self.cat_base = ProductCategory.objects.create(code="BASE", name="Base Nutrients")
+        self.cat_base.legal_entities.add(self.entity_ca, self.entity_de)
+
+        self.pkg_1l = ProductPackaging.objects.create(code="1L", name="1 L Bottle")
+        self.pkg_1l.legal_entities.add(self.entity_ca)
+
+        self.prod_ca = Product.objects.create(
+            category=self.cat_base,
+            product_code="CN-TV-001",
+            name="Terra Vega",
+            short_description="Vegetative nutrient",
+            usage_instructions="Mix 50 ml per 10 L water.",
+            is_active=True,
+        )
+        self.prod_ca.legal_entities.add(self.entity_ca)
+        self.prod_ca.packaging.add(self.pkg_1l)
+
+        self.prod_de = Product.objects.create(
+            category=self.cat_base,
+            product_code="CN-DE-999",
+            name="Germany Exclusive",
+            is_active=True,
+        )
+        self.prod_de.legal_entities.add(self.entity_de)
+
+        self.dt_sds = DocumentType.objects.create(
+            code="SDS", name="Safety Data Sheet", has_country=True, has_product=True
+        )
+        self.dt_doc = DocumentType.objects.create(
+            code="DOC", name="Declaration of Conformity", has_country=True, has_packaging=True
+        )
+        self.dt_qcc = DocumentType.objects.create(
+            code="QCC", name="Quality Control Certificate", has_batch_no=True, has_product=True
+        )
+
+        self.doc_ca_pub = Document.objects.create(
+            product=self.prod_ca,
+            country=self.country_ca,
+            doc_type=self.dt_sds,
+            title="Terra Vega SDS Canada",
+            file=SimpleUploadedFile("terra_vega_sds_ca.pdf", b"%PDF-1.4 CA SDS", content_type="application/pdf"),
+            status=Document.Status.PUBLISHED,
+        )
+        self.doc_pkg_ca_pub = Document.objects.create(
+            package=self.pkg_1l,
+            country=self.country_ca,
+            doc_type=self.dt_doc,
+            title="1L Bottle DoC Canada",
+            file=SimpleUploadedFile("doc_1l_ca.pdf", b"%PDF-1.4 CA DOC", content_type="application/pdf"),
+            status=Document.Status.PUBLISHED,
+        )
+        self.doc_ca_unpub = Document.objects.create(
+            product=self.prod_ca,
+            country=self.country_ca,
+            doc_type=self.dt_doc,
+            title="Unpublished Draft CA",
+            file=SimpleUploadedFile("draft_ca.pdf", b"%PDF-1.4 DRAFT", content_type="application/pdf"),
+            status=Document.Status.PENDING_REVIEW,
+        )
+        self.doc_de_pub = Document.objects.create(
+            product=self.prod_de,
+            country=self.country_de,
+            doc_type=self.dt_sds,
+            title="Germany SDS",
+            file=SimpleUploadedFile("terra_vega_sds_de.pdf", b"%PDF-1.4 DE SDS", content_type="application/pdf"),
+            status=Document.Status.PUBLISHED,
+        )
+
+        self.batch_released = Batch.objects.create(
+            product=self.prod_de,
+            doc_type=self.dt_qcc,
+            batch_number="DE-24118",
+            certificate=SimpleUploadedFile("QCC_DE_24118.pdf", b"%PDF-1.4 QCC", content_type="application/pdf"),
+            status=Batch.Status.RELEASED,
+        )
+        self.batch_quarantine = Batch.objects.create(
+            product=self.prod_ca,
+            doc_type=self.dt_qcc,
+            batch_number="CA-99999",
+            certificate=SimpleUploadedFile("QCC_CA_99999.pdf", b"%PDF-1.4 QUARANTINE", content_type="application/pdf"),
+            status=Batch.Status.QUARANTINE,
+        )
+
+        self.customer = User.objects.create_user(
+            email="lp_ca@northstar.ca",
+            password="Password123!",
+            first_name="Claire",
+            last_name="Bouchard",
+            phone="+1 416 555 0100",
+            company_name="NorthStar LP",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        self.customer.countries.set([self.country_ca])
+        self.client.force_login(self.customer)
+
+    def test_customer_dashboard_shows_overview_and_counts(self):
+        response = self.client.get(reverse("dashboard"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Products Catalog")
+        self.assertContains(response, "Terra Vega SDS Canada")
+        self.assertNotContains(response, "Germany SDS")
+        self.assertNotContains(response, "Pending LP Approvals")
+
+    def test_products_catalog_and_detail_scoped_to_customer_entity(self):
+        resp = self.client.get(reverse("products"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Terra Vega")
+        self.assertNotContains(resp, "Germany Exclusive")
+
+        detail = self.client.get(reverse("product_detail", args=[self.prod_ca.pk]))
+        self.assertEqual(detail.status_code, 200)
+        self.assertContains(detail, "Mix 50 ml per 10 L water.")
+        self.assertContains(detail, "1 L Bottle")
+        self.assertContains(detail, "Terra Vega SDS Canada")
+        self.assertContains(detail, "1L Bottle DoC Canada")
+        self.assertNotContains(detail, "Unpublished Draft CA")
+
+        # Out-of-scope product returns 404
+        blocked = self.client.get(reverse("product_detail", args=[self.prod_de.pk]))
+        self.assertEqual(blocked.status_code, 404)
+
+    def test_documents_library_preview_download_and_zip(self):
+        resp = self.client.get(reverse("documents"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Terra Vega SDS Canada")
+        self.assertContains(resp, "1L Bottle DoC Canada")
+        self.assertNotContains(resp, "Unpublished Draft CA")
+        self.assertNotContains(resp, "Germany SDS")
+
+        # Preview inline & download allowed for published CA doc
+        preview = self.client.get(reverse("document_preview", args=[self.doc_ca_pub.pk]))
+        self.assertEqual(preview.status_code, 200)
+        self.assertIn("inline", preview["Content-Disposition"])
+
+        download = self.client.get(reverse("document_download", args=[self.doc_ca_pub.pk]))
+        self.assertEqual(download.status_code, 200)
+        self.assertIn("attachment", download["Content-Disposition"])
+
+        # Unpublished or out-of-country docs return 404
+        self.assertEqual(
+            self.client.get(reverse("document_preview", args=[self.doc_ca_unpub.pk])).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.get(reverse("document_download", args=[self.doc_de_pub.pk])).status_code,
+            404,
+        )
+
+        # Multi-select ZIP ignores out-of-scope doc IDs and bundles only allowed ones
+        zip_resp = self.client.post(
+            reverse("documents_zip"),
+            {"doc_ids": [str(self.doc_ca_pub.pk), str(self.doc_de_pub.pk)]},
+        )
+        self.assertEqual(zip_resp.status_code, 200)
+        self.assertEqual(zip_resp["Content-Type"], "application/zip")
+        with zipfile.ZipFile(io.BytesIO(zip_resp.content)) as zf:
+            self.assertEqual(len(zf.namelist()), 1)
+            self.assertIn("terra_vega_sds_ca", zf.namelist()[0])
+
+    def test_batches_exact_match_search_and_certificate_access(self):
+        # Exact match (case-insensitive) succeeds even across countries for released batches
+        resp = self.client.get(reverse("batches"), {"batch": "de-24118"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "DE-24118")
+        self.assertContains(resp, "Germany Exclusive")
+
+        # Partial match does not return results
+        partial = self.client.get(reverse("batches"), {"batch": "24118"})
+        self.assertEqual(partial.status_code, 200)
+        self.assertContains(partial, "No released batch certificate matched")
+
+        # Quarantined batch is hidden from customers
+        quarantined = self.client.get(reverse("batches"), {"batch": "CA-99999"})
+        self.assertEqual(quarantined.status_code, 200)
+        self.assertContains(quarantined, "No released batch certificate matched")
+        self.assertEqual(
+            self.client.get(reverse("batch_certificate_download", args=[self.batch_quarantine.pk])).status_code,
+            404,
+        )
+
+        # Released certificate downloads cleanly
+        cert = self.client.get(reverse("batch_certificate_download", args=[self.batch_released.pk]))
+        self.assertEqual(cert.status_code, 200)
+        self.assertIn("attachment", cert["Content-Disposition"])
+
+    def test_profile_update_and_password_change(self):
+        resp = self.client.post(
+            reverse("profile"),
+            {
+                "action": "update_profile",
+                "first_name": "Claire-Marie",
+                "last_name": "Bouchard",
+                "phone": "+1 416 555 0199",
+                "company_name": "NorthStar Growers",
+            },
+        )
+        self.assertRedirects(resp, reverse("profile"))
+        self.customer.refresh_from_db()
+        self.assertEqual(self.customer.first_name, "Claire-Marie")
+        self.assertEqual(self.customer.company_name, "NorthStar Growers")
+
+        pw_resp = self.client.post(
+            reverse("profile"),
+            {
+                "action": "change_password",
+                "current_password": "Password123!",
+                "new_password": "NewStrongPassword99!",
+                "confirm_password": "NewStrongPassword99!",
+            },
+        )
+        self.assertRedirects(pw_resp, reverse("profile"))
+        self.customer.refresh_from_db()
+        self.assertTrue(self.customer.check_password("NewStrongPassword99!"))

@@ -1,0 +1,135 @@
+{% extends "portal/app_base.html" %}
+
+{% block title %}Products Catalog — CANNA LP Portal{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+  <!-- Page Header -->
+  <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Products</h1>
+      <p class="text-sm text-slate-500 mt-1">
+        Browse CANNA formulations, usage instructions, container sizes, and country-published compliance documents.
+      </p>
+    </div>
+    {% if request.user.is_staff and perms.portal.add_product %}
+    <a href="/admin/portal/product/add/"
+      class="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0f766e] hover:bg-[#0d5e57] text-xs font-semibold text-white shrink-0">
+      + Manage in Admin
+    </a>
+    {% endif %}
+  </div>
+
+  <!-- Search & Category Filter Bar -->
+  <div class="bg-white rounded-xl border border-slate-200 p-4 space-y-4">
+    <form method="get" action="{% url 'products' %}" class="flex flex-col sm:flex-row gap-3">
+      {% if selected_entity_id != "all" %}
+      <input type="hidden" name="entity" value="{{ selected_entity_id }}">
+      {% endif %}
+      {% if selected_category %}
+      <input type="hidden" name="category" value="{{ selected_category }}">
+      {% endif %}
+      <div class="relative flex-1">
+        <label for="id_catalog_search" class="sr-only">Filter catalog by product name or code</label>
+        <svg class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+          viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="11" cy="11" r="8" />
+          <path d="m21 21-4.3-4.3" />
+        </svg>
+        <input id="id_catalog_search" name="q" type="search" value="{{ search_query }}"
+          placeholder="Filter catalog by product name or code..."
+          class="w-full pl-10 pr-4 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:bg-white focus:outline-none focus:border-[#0f766e]">
+      </div>
+      <div class="flex items-center gap-2">
+        <button type="submit"
+          class="px-4 py-2 rounded-lg bg-[#0f766e] hover:bg-[#0d5e57] text-sm font-semibold text-white cursor-pointer">
+          Filter
+        </button>
+        {% if search_query or selected_category %}
+        <a href="{% url 'products' %}{% if selected_entity_id != 'all' %}?entity={{ selected_entity_id|urlencode }}{% endif %}"
+          class="px-3 py-2 rounded-lg border border-slate-200 text-sm font-medium text-slate-600 hover:bg-slate-50">
+          Reset
+        </a>
+        {% endif %}
+      </div>
+    </form>
+
+    <!-- Category Pills -->
+    <div class="flex flex-wrap items-center gap-2" role="navigation" aria-label="Product categories">
+      <a href="{% url 'products' %}{% if search_query %}?q={{ search_query|urlencode }}{% endif %}"
+        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors {% if not selected_category %}bg-[#0f766e] text-white{% else %}bg-slate-100 text-slate-700 hover:bg-slate-200{% endif %}">
+        <span>All Categories</span>
+        <span class="tabular-nums opacity-80">({{ total_products_count }})</span>
+      </a>
+      {% for cat in categories %}
+      <a href="{% url 'products' %}?category={{ cat.code|urlencode }}{% if search_query %}&amp;q={{ search_query|urlencode }}{% endif %}{% if selected_entity_id != 'all' %}&amp;entity={{ selected_entity_id|urlencode }}{% endif %}"
+        class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors {% if selected_category == cat.code %}bg-[#0f766e] text-white{% else %}bg-slate-100 text-slate-700 hover:bg-slate-200{% endif %}">
+        <span>{{ cat.name }}</span>
+        <span class="tabular-nums opacity-80">({{ cat.product_count }})</span>
+      </a>
+      {% endfor %}
+    </div>
+  </div>
+
+  <!-- Product Grid -->
+  {% if not products %}
+  <div class="bg-white rounded-xl border border-slate-200 px-6 py-12 text-center space-y-2">
+    <p class="text-sm font-semibold text-slate-800">No products found in your assigned scope.</p>
+    <p class="text-xs text-slate-500">
+      {% if search_query or selected_category %}
+      Try clearing your search or category filter.
+      {% else %}
+      Products linked to your assigned countries' legal entities will appear here once published.
+      {% endif %}
+    </p>
+  </div>
+  {% else %}
+  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+    {% for product in products %}
+    <article class="bg-white rounded-xl border border-slate-200 overflow-hidden flex flex-col hover:border-slate-300 transition-colors">
+      <div class="relative h-44 bg-slate-100 overflow-hidden">
+        {% if product.image %}
+        <img src="{{ product.image.url }}" alt="{{ product.name }}" class="w-full h-full object-cover">
+        {% else %}
+        <div class="w-full h-full flex items-center justify-center bg-gradient-to-br from-teal-50 to-slate-100 text-[#0f766e]">
+          <svg class="w-12 h-12 opacity-60" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+            <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z" />
+            <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" />
+          </svg>
+        </div>
+        {% endif %}
+        <span class="absolute top-3 left-3 inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-semibold bg-slate-900/80 text-white">
+          {{ product.category.name }}
+        </span>
+      </div>
+
+      <div class="p-5 flex-1 flex flex-col">
+        <div class="flex items-start justify-between gap-2">
+          <h2 class="text-base font-bold text-slate-900 leading-snug">{{ product.name }}</h2>
+          <span class="text-[11px] font-mono text-slate-500 shrink-0 mt-0.5">{{ product.product_code }}</span>
+        </div>
+
+        <p class="mt-2 text-xs text-slate-600 line-clamp-3 flex-1">
+          {{ product.short_description|default:product.description|default:"No summary provided." }}
+        </p>
+
+        <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-xs text-slate-500">
+          <span class="truncate">
+            {% for le in product.legal_entities.all %}{{ le.code }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}
+          </span>
+          <span class="shrink-0 tabular-nums">{{ product.packaging.count }} size{{ product.packaging.count|pluralize }}</span>
+        </div>
+
+        <div class="mt-3">
+          <a href="{% url 'product_detail' product.pk %}"
+            class="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0f766e] hover:text-[#0d5e57]">
+            <span>↗ View product</span>
+          </a>
+        </div>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

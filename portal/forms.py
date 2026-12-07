@@ -6,6 +6,25 @@ from django.utils.translation import gettext_lazy as _
 from .models import Country, User
 
 
+_BASE_INPUT_CLASS = (
+    "w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm "
+    "text-slate-900 focus:border-[#00a09d] focus-visible:outline-2 "
+    "focus-visible:outline-offset-2 focus-visible:outline-[#016b67]"
+)
+
+
+def _apply_input_classes(form, extra_classes=None):
+    """Apply consistent Tailwind classes and ARIA error attributes to form widgets."""
+    extra_classes = extra_classes or {}
+    for name, field in form.fields.items():
+        extra = extra_classes.get(name, "")
+        existing = field.widget.attrs.get("class", "")
+        field.widget.attrs["class"] = f"{_BASE_INPUT_CLASS} {extra} {existing}".strip()
+        if form.is_bound and form.errors.get(name):
+            field.widget.attrs["aria-invalid"] = "true"
+            field.widget.attrs["aria-describedby"] = f"id_{name}_error"
+
+
 class LoginForm(forms.Form):
     """Email and password authentication form."""
 
@@ -166,12 +185,6 @@ class CustomerRegistrationForm(forms.Form):
         ),
     )
 
-    _BASE_INPUT_CLASS = (
-        "w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm "
-        "text-slate-900 focus:border-[#00a09d] focus-visible:outline-2 "
-        "focus-visible:outline-offset-2 focus-visible:outline-[#016b67]"
-    )
-
     def __init__(self, *args, invited_user=None, **kwargs):
         self.invited_user = invited_user
         super().__init__(*args, **kwargs)
@@ -180,17 +193,10 @@ class CustomerRegistrationForm(forms.Form):
             self.fields["country"].required = False
             self.fields["country"].widget.attrs.pop("required", None)
 
-        for name, field in self.fields.items():
-            extra_class = ""
-            if name == "country":
-                extra_class = " bg-white"
-            elif name == "password":
-                extra_class = " pr-14"
-            existing = field.widget.attrs.get("class", "")
-            field.widget.attrs["class"] = f"{self._BASE_INPUT_CLASS}{extra_class} {existing}".strip()
-            if self.is_bound and self.errors.get(name):
-                field.widget.attrs["aria-invalid"] = "true"
-                field.widget.attrs["aria-describedby"] = f"id_{name}_error"
+        _apply_input_classes(
+            self,
+            extra_classes={"country": "bg-white", "password": "pr-14"},
+        )
 
     def clean_email(self):
         email = User.objects.normalize_email(self.cleaned_data["email"]).strip()
@@ -317,6 +323,73 @@ class CreateUserForm(forms.Form):
                 _("A user with this email address already exists.")
             )
         return email
+
+
+class ProfileUpdateForm(forms.Form):
+    """Self-service profile contact update form for authenticated users."""
+
+    first_name = forms.CharField(label=_("First name"), max_length=150, required=True)
+    last_name = forms.CharField(label=_("Last name"), max_length=150, required=True)
+    phone = forms.CharField(label=_("Phone number"), max_length=50, required=False)
+    company_name = forms.CharField(
+        label=_("Company name"), max_length=255, required=False
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _apply_input_classes(self)
+
+
+class CustomerPasswordChangeForm(forms.Form):
+    """Self-service password change form verifying current password."""
+
+    current_password = forms.CharField(
+        label=_("Current password"),
+        strip=False,
+        required=True,
+        widget=forms.PasswordInput(attrs={"autocomplete": "current-password"}),
+    )
+    new_password = forms.CharField(
+        label=_("New password"),
+        min_length=8,
+        strip=False,
+        required=True,
+        widget=forms.PasswordInput(
+            attrs={"autocomplete": "new-password", "placeholder": "Minimum 8 characters"}
+        ),
+    )
+    confirm_password = forms.CharField(
+        label=_("Confirm new password"),
+        min_length=8,
+        strip=False,
+        required=True,
+        widget=forms.PasswordInput(
+            attrs={"autocomplete": "new-password", "placeholder": "Repeat new password"}
+        ),
+    )
+
+    def __init__(self, user, *args, **kwargs):
+        self.user = user
+        super().__init__(*args, **kwargs)
+        _apply_input_classes(self)
+
+    def clean_current_password(self):
+        current = self.cleaned_data["current_password"]
+        if not self.user.check_password(current):
+            raise forms.ValidationError(_("Current password is incorrect."))
+        return current
+
+    def clean(self):
+        cleaned = super().clean()
+        new_pw = cleaned.get("new_password")
+        confirm_pw = cleaned.get("confirm_password")
+        if new_pw and confirm_pw and new_pw != confirm_pw:
+            self.add_error(
+                "confirm_password",
+                _("New password and confirmation do not match."),
+            )
+        return cleaned
+
 
 
 

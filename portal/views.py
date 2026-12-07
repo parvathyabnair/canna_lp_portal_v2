@@ -1,13 +1,23 @@
+import io
+import mimetypes
+import zipfile
 from collections import defaultdict
+from pathlib import Path
 from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib import messages
-from django.contrib.auth import login as auth_login, logout as auth_logout
+from django.contrib.auth import (
+    login as auth_login,
+    logout as auth_logout,
+    update_session_auth_hash,
+)
 from django.contrib.auth.decorators import login_required, permission_required
 from django.contrib.auth.models import Group, Permission
+from django.core.exceptions import PermissionDenied
 from django.core.mail import send_mail
-from django.db.models import Q
+from django.db.models import Count, Q
+from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -21,11 +31,23 @@ from django.views.decorators.http import require_POST
 
 from .forms import (
     CreateUserForm,
+    CustomerPasswordChangeForm,
     CustomerRegistrationForm,
     InviteUserForm,
     LoginForm,
+    ProfileUpdateForm,
 )
-from .models import Batch, BatchUploadQueue, Country, Document, LegalEntity, User
+from .models import (
+    Batch,
+    BatchUploadQueue,
+    Country,
+    Document,
+    DocumentType,
+    LegalEntity,
+    Product,
+    ProductCategory,
+    User,
+)
 from .tokens import invitation_token_generator
 
 
@@ -34,12 +56,107 @@ def _is_global_scope(user):
     return user.is_superuser or user.has_perm("portal.view_all_entities")
 
 
+def _is_approved_customer(user):
+    """True if user is an active approved LP customer without restrictive supplier role."""
+    if not user.is_authenticated or not user.is_active:
+        return False
+    if user.is_superuser:
+        return True
+    if user.status != User.Status.ACTIVE:
+        return False
+    if user.groups.filter(name__icontains="supplier").exists():
+        return False
+    if user.groups.filter(name__iregex=r"customer|lp").exists():
+        return True
+    return not user.is_staff and not user.user_permissions.exists()
+
+
+def _can_view_products(user):
+    return user.is_superuser or user.has_perm("portal.view_product") or _is_approved_customer(user)
+
+
+def _can_view_documents(user):
+    return user.is_superuser or user.has_perm("portal.view_document") or _is_approved_customer(user)
+
+
+def _can_view_batches(user):
+    return user.is_superuser or user.has_perm("portal.view_batch") or _is_approved_customer(user)
+
+
+def _scoped_products_queryset(user, is_global, selected_entity_id):
+    """Return active products visible to the user based on assigned countries/entities."""
+    qs = (
+        Product.objects.filter(is_active=True)
+        .select_related("category")
+        .prefetch_related("legal_entities", "packaging")
+        .order_by("name")
+    )
+    if is_global:
+        if selected_entity_id != "all":
+            qs = qs.filter(legal_entities__pk=selected_entity_id)
+        return qs.distinct()
+
+    entity_ids = list(user.legal_entities.values_list("pk", flat=True))
+    if not entity_ids:
+        return Product.objects.none()
+    return qs.filter(legal_entities__pk__in=entity_ids).distinct()
+
+
+def _scoped_published_documents_queryset(user, is_global, selected_entity_id):
+    """Return published regulatory documents visible within the user's country/entity scope."""
+    qs = (
+        Document.objects.filter(status=Document.Status.PUBLISHED)
+        .select_related(
+            "product",
+            "product__category",
+            "package",
+            "country",
+            "country__legal_entity",
+            "doc_type",
+        )
+        .order_by("doc_type__name", "title")
+    )
+    if is_global:
+        if selected_entity_id != "all":
+            qs = qs.filter(
+                Q(country__legal_entity_id=selected_entity_id)
+                | Q(country__isnull=True, product__legal_entities__pk=selected_entity_id)
+            )
+        return qs.distinct()
+
+    country_codes = list(user.countries.values_list("code", flat=True))
+    entity_ids = list(user.legal_entities.values_list("pk", flat=True))
+    if not country_codes and not entity_ids:
+        return Document.objects.none()
+    return qs.filter(
+        Q(country__code__in=country_codes)
+        | Q(country__isnull=True, product__legal_entities__pk__in=entity_ids)
+    ).distinct()
+
+
+def _serve_file_response(file_field, as_attachment=False):
+    """Stream a FileField securely as inline preview or file download."""
+    if not file_field or not file_field.name:
+        raise Http404("File not found.")
+    if not file_field.storage.exists(file_field.name):
+        raise Http404("File does not exist on storage.")
+    content_type, _ = mimetypes.guess_type(file_field.name)
+    return FileResponse(
+        file_field.open("rb"),
+        as_attachment=as_attachment,
+        filename=Path(file_field.name).name,
+        content_type=content_type or "application/pdf",
+    )
+
+
 def _user_display_role(user):
     """Return display label from assigned Group template, or fallback label."""
     group = user.groups.first()
     if group:
         return group.name
-    return "Superuser" if user.is_superuser else "Custom Permissions"
+    if user.is_superuser:
+        return "Superuser"
+    return "Customer (LP User)" if _is_approved_customer(user) else "Custom Permissions"
 
 
 def _assignable_permissions_queryset(user):
@@ -128,6 +245,10 @@ def _shell_context(request, active_section):
         "legal_entities": legal_entities,
         "selected_entity_id": selected_entity_id,
         "user_countries": user.countries.all(),
+        "user_entities": user.legal_entities.all(),
+        "can_view_products": _can_view_products(user),
+        "can_view_documents": _can_view_documents(user),
+        "can_view_batches": _can_view_batches(user),
     }
 
 
@@ -568,6 +689,25 @@ def dashboard_view(request):
         events.sort(key=lambda item: item["timestamp"], reverse=True)
         recent_activity = events[:8]
 
+    can_view_products = ctx["can_view_products"]
+    can_view_documents = ctx["can_view_documents"]
+    can_view_batches = ctx["can_view_batches"]
+
+    customer_products_count = 0
+    customer_documents_count = 0
+    recent_published_docs = Document.objects.none()
+
+    if can_view_products:
+        customer_products_count = _scoped_products_queryset(
+            user, is_global, selected_entity_id
+        ).count()
+    if can_view_documents:
+        scoped_docs = _scoped_published_documents_queryset(
+            user, is_global, selected_entity_id
+        ).order_by("-published_at", "-created_at")
+        customer_documents_count = scoped_docs.count()
+        recent_published_docs = scoped_docs[:6]
+
     ctx.update(
         {
             "can_review_approvals": can_review_approvals,
@@ -577,6 +717,13 @@ def dashboard_view(request):
             "unpublished_docs_count": unpublished_docs_count,
             "recent_batch_queue": recent_batch_queue,
             "recent_activity": recent_activity,
+            "customer_products_count": customer_products_count,
+            "customer_documents_count": customer_documents_count,
+            "recent_published_docs": recent_published_docs,
+            "show_customer_overview": not (
+                can_review_approvals or can_view_activity or can_view_batch_queue
+            )
+            and (can_view_products or can_view_documents or can_view_batches),
         }
     )
     return render(request, "portal/dashboard.html", ctx)
@@ -844,3 +991,309 @@ def user_resend_invite_view(request, user_id):
         }
         messages.success(request, f"Re-sent invitation to {target.email}.")
     return _users_redirect("invited", request.POST.get("entity", "all"))
+
+
+@login_required
+def products_view(request):
+    """Read-only Products Catalog scoped to the customer's assigned countries/entities."""
+    if not _can_view_products(request.user):
+        raise PermissionDenied
+
+    ctx = _shell_context(request, "products")
+    base_products = _scoped_products_queryset(
+        request.user, ctx["is_global"], ctx["selected_entity_id"]
+    )
+
+    search_query = request.GET.get("q", "").strip()
+    selected_category = request.GET.get("category", "").strip()
+
+    category_rows = (
+        ProductCategory.objects.filter(products__in=base_products)
+        .annotate(product_count=Count("products", filter=Q(products__in=base_products), distinct=True))
+        .order_by("name")
+    )
+
+    products_qs = base_products
+    if selected_category:
+        products_qs = products_qs.filter(category__code=selected_category)
+    if search_query:
+        products_qs = products_qs.filter(
+            Q(name__icontains=search_query)
+            | Q(product_code__icontains=search_query)
+            | Q(short_description__icontains=search_query)
+            | Q(description__icontains=search_query)
+        )
+
+    ctx.update(
+        {
+            "products": products_qs,
+            "total_products_count": base_products.count(),
+            "categories": category_rows,
+            "selected_category": selected_category,
+            "search_query": search_query,
+        }
+    )
+    return render(request, "portal/products.html", ctx)
+
+
+@login_required
+def product_detail_view(request, product_id):
+    """Product detail view showing instructions, packaging sizes, and published docs."""
+    if not _can_view_products(request.user):
+        raise PermissionDenied
+
+    ctx = _shell_context(request, "products")
+    scoped_products = _scoped_products_queryset(
+        request.user, ctx["is_global"], ctx["selected_entity_id"]
+    )
+    product = get_object_or_404(scoped_products, pk=product_id)
+
+    linked_docs = Document.objects.none()
+    if ctx["can_view_documents"]:
+        scoped_docs = _scoped_published_documents_queryset(
+            request.user, ctx["is_global"], ctx["selected_entity_id"]
+        )
+        packaging_ids = list(product.packaging.values_list("pk", flat=True))
+        linked_docs = scoped_docs.filter(
+            Q(product=product) | Q(product__isnull=True, package_id__in=packaging_ids)
+        ).distinct()
+
+    ctx.update(
+        {
+            "product": product,
+            "packaging_variants": product.packaging.all().order_by("name"),
+            "product_entities": product.legal_entities.all().order_by("name"),
+            "linked_documents": linked_docs,
+        }
+    )
+    return render(request, "portal/product_detail.html", ctx)
+
+
+@login_required
+def documents_view(request):
+    """Published Regulatory Documents Library scoped to the user's assigned countries."""
+    if not _can_view_documents(request.user):
+        raise PermissionDenied
+
+    ctx = _shell_context(request, "documents")
+    docs_qs = _scoped_published_documents_queryset(
+        request.user, ctx["is_global"], ctx["selected_entity_id"]
+    )
+
+    search_query = request.GET.get("q", "").strip()
+    selected_country = request.GET.get("country", "").strip()
+    selected_doc_type = request.GET.get("doc_type", "").strip()
+    selected_category = request.GET.get("category", "").strip()
+
+    if selected_country:
+        docs_qs = docs_qs.filter(country__code=selected_country)
+    if selected_doc_type:
+        docs_qs = docs_qs.filter(doc_type__code=selected_doc_type)
+    if selected_category:
+        docs_qs = docs_qs.filter(product__category__code=selected_category)
+    if search_query:
+        docs_qs = docs_qs.filter(
+            Q(title__icontains=search_query)
+            | Q(file__icontains=search_query)
+            | Q(product__name__icontains=search_query)
+            | Q(product__product_code__icontains=search_query)
+            | Q(doc_type__name__icontains=search_query)
+            | Q(doc_type__code__icontains=search_query)
+        )
+
+    if ctx["is_global"]:
+        available_countries = Country.objects.order_by("name")
+        if ctx["selected_entity_id"] != "all":
+            available_countries = available_countries.filter(
+                legal_entity_id=ctx["selected_entity_id"]
+            )
+    else:
+        available_countries = request.user.countries.order_by("name")
+
+    available_doc_types = DocumentType.objects.order_by("name")
+    available_categories = ProductCategory.objects.filter(
+        products__in=_scoped_products_queryset(
+            request.user, ctx["is_global"], ctx["selected_entity_id"]
+        )
+    ).distinct().order_by("name")
+
+    ctx.update(
+        {
+            "documents": docs_qs,
+            "available_countries": available_countries,
+            "available_doc_types": available_doc_types,
+            "available_categories": available_categories,
+            "selected_country": selected_country,
+            "selected_doc_type": selected_doc_type,
+            "selected_category": selected_category,
+            "search_query": search_query,
+        }
+    )
+    return render(request, "portal/documents.html", ctx)
+
+
+@login_required
+def document_file_view(request, doc_id, download=False):
+    """Serve a published document PDF inline or as download within user scope."""
+    if not _can_view_documents(request.user):
+        raise PermissionDenied
+
+    is_global = _is_global_scope(request.user)
+    scoped_docs = _scoped_published_documents_queryset(request.user, is_global, "all")
+    document = get_object_or_404(scoped_docs, pk=doc_id)
+    return _serve_file_response(document.file, as_attachment=download)
+
+
+@login_required
+def documents_zip_view(request):
+    """Bundle selected (or product-linked) published documents into a ZIP download."""
+    if not _can_view_documents(request.user):
+        raise PermissionDenied
+
+    is_global = _is_global_scope(request.user)
+    scoped_docs = _scoped_published_documents_queryset(request.user, is_global, "all")
+
+    doc_ids = request.POST.getlist("doc_ids") if request.method == "POST" else []
+    product_id = request.POST.get("product_id") or request.GET.get("product_id")
+
+    if doc_ids:
+        docs = list(scoped_docs.filter(pk__in=doc_ids))
+        zip_name = "canna_selected_documents.zip"
+    elif product_id:
+        scoped_products = _scoped_products_queryset(request.user, is_global, "all")
+        product = get_object_or_404(scoped_products, pk=product_id)
+        packaging_ids = list(product.packaging.values_list("pk", flat=True))
+        docs = list(
+            scoped_docs.filter(
+                Q(product=product) | Q(product__isnull=True, package_id__in=packaging_ids)
+            ).distinct()
+        )
+        zip_name = f"{product.product_code}_documents.zip"
+    else:
+        messages.error(request, "Please select at least one document to download.")
+        return redirect("documents")
+
+    buffer = io.BytesIO()
+    added = 0
+    used_names = set()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+        for doc in docs:
+            if not doc.file or not doc.file.name or not doc.file.storage.exists(doc.file.name):
+                continue
+            filename = Path(doc.file.name).name
+            if filename in used_names:
+                stem = Path(filename).stem
+                suffix = Path(filename).suffix
+                filename = f"{stem}_{str(doc.pk)[:8]}{suffix}"
+            used_names.add(filename)
+            with doc.file.open("rb") as fh:
+                zf.writestr(filename, fh.read())
+            added += 1
+
+    if added == 0:
+        messages.error(request, "No downloadable PDF files were found for the selection.")
+        return redirect("product_detail", product_id=product_id) if product_id else redirect("documents")
+
+    buffer.seek(0)
+    response = HttpResponse(buffer.getvalue(), content_type="application/zip")
+    response["Content-Disposition"] = f'attachment; filename="{zip_name}"'
+    return response
+
+
+@login_required
+def batches_view(request):
+    """Dedicated exact-match Batch QCC search (unrestricted by country in MVP)."""
+    if not _can_view_batches(request.user):
+        raise PermissionDenied
+
+    ctx = _shell_context(request, "batches")
+    batch_query = (request.GET.get("batch") or request.GET.get("q") or "").strip()
+
+    matched_batch = None
+    searched = bool(batch_query)
+    if searched:
+        batch_qs = Batch.objects.select_related("product", "doc_type")
+        if not request.user.is_staff and not request.user.has_perm("portal.view_batchuploadqueue"):
+            batch_qs = batch_qs.filter(status=Batch.Status.RELEASED)
+        matched_batch = batch_qs.filter(batch_number__iexact=batch_query).first()
+
+    can_view_queue = request.user.has_perm("portal.view_batchuploadqueue")
+    upload_queue = (
+        BatchUploadQueue.objects.select_related("matched_product", "doc_type", "matched_batch")
+        .order_by("-created_at")[:20]
+        if can_view_queue
+        else BatchUploadQueue.objects.none()
+    )
+
+    ctx.update(
+        {
+            "batch_query": batch_query,
+            "searched": searched,
+            "matched_batch": matched_batch,
+            "can_view_queue": can_view_queue,
+            "upload_queue": upload_queue,
+        }
+    )
+    return render(request, "portal/batches.html", ctx)
+
+
+@login_required
+def batch_certificate_view(request, batch_id, download=False):
+    """Serve a released Batch Quality Control Certificate PDF inline or as download."""
+    if not _can_view_batches(request.user):
+        raise PermissionDenied
+
+    batch_qs = Batch.objects.all()
+    if not request.user.is_staff and not request.user.has_perm("portal.view_batchuploadqueue"):
+        batch_qs = batch_qs.filter(status=Batch.Status.RELEASED)
+    batch = get_object_or_404(batch_qs, pk=batch_id)
+    return _serve_file_response(batch.certificate, as_attachment=download)
+
+
+@login_required
+def profile_view(request):
+    """Customer/user self-service profile and password update page."""
+    ctx = _shell_context(request, "profile")
+    user = request.user
+
+    profile_initial = {
+        "first_name": user.first_name,
+        "last_name": user.last_name,
+        "phone": user.phone,
+        "company_name": user.company_name,
+    }
+    action = request.POST.get("action") if request.method == "POST" else None
+
+    if action == "update_profile":
+        profile_form = ProfileUpdateForm(request.POST)
+        password_form = CustomerPasswordChangeForm(user)
+        if profile_form.is_valid():
+            user.first_name = profile_form.cleaned_data["first_name"].strip()
+            user.last_name = profile_form.cleaned_data["last_name"].strip()
+            user.phone = profile_form.cleaned_data.get("phone", "").strip()
+            user.company_name = profile_form.cleaned_data.get("company_name", "").strip()
+            user.updated_by = user
+            user.save()
+            messages.success(request, "Your profile contact details have been updated.")
+            return redirect("profile")
+    elif action == "change_password":
+        profile_form = ProfileUpdateForm(initial=profile_initial)
+        password_form = CustomerPasswordChangeForm(user, request.POST)
+        if password_form.is_valid():
+            user.set_password(password_form.cleaned_data["new_password"])
+            user.updated_by = user
+            user.save()
+            update_session_auth_hash(request, user)
+            messages.success(request, "Your password has been updated.")
+            return redirect("profile")
+    else:
+        profile_form = ProfileUpdateForm(initial=profile_initial)
+        password_form = CustomerPasswordChangeForm(user)
+
+    ctx.update(
+        {
+            "profile_form": profile_form,
+            "password_form": password_form,
+        }
+    )
+    return render(request, "portal/profile.html", ctx)
