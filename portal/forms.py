@@ -107,7 +107,7 @@ class CustomerRegistrationForm(forms.Form):
         ),
     )
     email = forms.EmailField(
-        label=_("Work email"),
+        label=_("Email"),
         required=True,
         widget=forms.EmailInput(
             attrs={
@@ -115,7 +115,7 @@ class CustomerRegistrationForm(forms.Form):
                 "autocomplete": "username",
                 "spellcheck": "false",
                 "enterkeyhint": "next",
-                "placeholder": "grower@company.com",
+                "placeholder": "janedoe@canna.com",
                 "required": True,
             }
         ),
@@ -166,6 +166,12 @@ class CustomerRegistrationForm(forms.Form):
         ),
     )
 
+    _BASE_INPUT_CLASS = (
+        "w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm "
+        "text-slate-900 focus:border-[#00a09d] focus-visible:outline-2 "
+        "focus-visible:outline-offset-2 focus-visible:outline-[#016b67]"
+    )
+
     def __init__(self, *args, invited_user=None, **kwargs):
         self.invited_user = invited_user
         super().__init__(*args, **kwargs)
@@ -173,6 +179,18 @@ class CustomerRegistrationForm(forms.Form):
         if not self.fields["country"].queryset.exists():
             self.fields["country"].required = False
             self.fields["country"].widget.attrs.pop("required", None)
+
+        for name, field in self.fields.items():
+            extra_class = ""
+            if name == "country":
+                extra_class = " bg-white"
+            elif name == "password":
+                extra_class = " pr-14"
+            existing = field.widget.attrs.get("class", "")
+            field.widget.attrs["class"] = f"{self._BASE_INPUT_CLASS}{extra_class} {existing}".strip()
+            if self.is_bound and self.errors.get(name):
+                field.widget.attrs["aria-invalid"] = "true"
+                field.widget.attrs["aria-describedby"] = f"id_{name}_error"
 
     def clean_email(self):
         email = User.objects.normalize_email(self.cleaned_data["email"]).strip()

@@ -59,136 +59,65 @@
 
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
       <div>
-        <label for="id_first_name" class="block text-sm font-medium text-slate-700 mb-1">
-          {{ form.first_name.label }} <span aria-hidden="true" class="text-red-600">*</span>
+        <label for="{{ form.first_name.id_for_label }}" class="block text-sm font-medium text-slate-700 mb-1">
+          {{ form.first_name.label }}{% if form.first_name.field.required %} <span aria-hidden="true" class="text-red-600">*</span>{% endif %}
         </label>
-        <input
-          type="text"
-          id="id_first_name"
-          name="first_name"
-          value="{{ form.first_name.value|default:'' }}"
-          autocomplete="given-name"
-          enterkeyhint="next"
-          placeholder="Jane"
-          required
-          {% if form.first_name.errors %}aria-invalid="true" aria-describedby="id_first_name_error"{% endif %}
-          class="w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#00a09d] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#016b67]"
-        >
+        {{ form.first_name }}
         {% if form.first_name.errors %}
           <p id="id_first_name_error" class="mt-1 text-xs text-red-600">{{ form.first_name.errors|join:", " }}</p>
         {% endif %}
       </div>
 
       <div>
-        <label for="id_last_name" class="block text-sm font-medium text-slate-700 mb-1">
-          {{ form.last_name.label }} <span aria-hidden="true" class="text-red-600">*</span>
+        <label for="{{ form.last_name.id_for_label }}" class="block text-sm font-medium text-slate-700 mb-1">
+          {{ form.last_name.label }}{% if form.last_name.field.required %} <span aria-hidden="true" class="text-red-600">*</span>{% endif %}
         </label>
-        <input
-          type="text"
-          id="id_last_name"
-          name="last_name"
-          value="{{ form.last_name.value|default:'' }}"
-          autocomplete="family-name"
-          enterkeyhint="next"
-          placeholder="Doe"
-          required
-          {% if form.last_name.errors %}aria-invalid="true" aria-describedby="id_last_name_error"{% endif %}
-          class="w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#00a09d] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#016b67]"
-        >
+        {{ form.last_name }}
         {% if form.last_name.errors %}
           <p id="id_last_name_error" class="mt-1 text-xs text-red-600">{{ form.last_name.errors|join:", " }}</p>
         {% endif %}
       </div>
 
       <div>
-        <label for="id_email" class="block text-sm font-medium text-slate-700 mb-1">
-          {{ form.email.label }} <span aria-hidden="true" class="text-red-600">*</span>
+        <label for="{{ form.email.id_for_label }}" class="block text-sm font-medium text-slate-700 mb-1">
+          {{ form.email.label }}{% if form.email.field.required %} <span aria-hidden="true" class="text-red-600">*</span>{% endif %}
         </label>
-        <input
-          type="email"
-          id="id_email"
-          name="email"
-          value="{{ form.email.value|default:'' }}"
-          autocomplete="username"
-          spellcheck="false"
-          enterkeyhint="next"
-          placeholder="grower@company.com"
-          required
-          {% if form.email.errors %}aria-invalid="true" aria-describedby="id_email_error"{% endif %}
-          class="w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#00a09d] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#016b67]"
-        >
+        {{ form.email }}
         {% if form.email.errors %}
           <p id="id_email_error" class="mt-1 text-xs text-red-600">{{ form.email.errors|join:", " }}</p>
         {% endif %}
       </div>
 
       <div>
-        <label for="id_phone" class="block text-sm font-medium text-slate-700 mb-1">
-          {{ form.phone.label }} <span aria-hidden="true" class="text-red-600">*</span>
+        <label for="{{ form.phone.id_for_label }}" class="block text-sm font-medium text-slate-700 mb-1">
+          {{ form.phone.label }}{% if form.phone.field.required %} <span aria-hidden="true" class="text-red-600">*</span>{% endif %}
         </label>
-        <input
-          type="tel"
-          id="id_phone"
-          name="phone"
-          value="{{ form.phone.value|default:'' }}"
-          autocomplete="tel"
-          enterkeyhint="next"
-          placeholder="+1 416 555 0100"
-          required
-          {% if form.phone.errors %}aria-invalid="true" aria-describedby="id_phone_error"{% endif %}
-          class="w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#00a09d] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#016b67]"
-        >
+        {{ form.phone }}
         {% if form.phone.errors %}
           <p id="id_phone_error" class="mt-1 text-xs text-red-600">{{ form.phone.errors|join:", " }}</p>
         {% endif %}
       </div>
 
       <div>
-        <label for="id_country" class="block text-sm font-medium text-slate-700 mb-1">
+        <label for="{{ form.country.id_for_label }}" class="block text-sm font-medium text-slate-700 mb-1">
           {{ form.country.label }}{% if form.country.field.required %} <span aria-hidden="true" class="text-red-600">*</span>{% endif %}
         </label>
-        <select
-          id="id_country"
-          name="country"
-          autocomplete="country-name"
-          {% if form.country.field.required %}required{% endif %}
-          {% if form.country.errors %}aria-invalid="true" aria-describedby="id_country_error"{% endif %}
-          class="w-full min-h-11 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#00a09d] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#016b67]"
-        >
-          <option value="">Select operating country</option>
-          {% for c in form.country.field.queryset %}
-            <option
-              value="{{ c.pk }}"
-              {% if form.country.value|stringformat:"s" == c.pk|stringformat:"s" %}selected{% endif %}
-            >{{ c }}</option>
-          {% endfor %}
-        </select>
+        {{ form.country }}
         {% if form.country.errors %}
           <p id="id_country_error" class="mt-1 text-xs text-red-600">{{ form.country.errors|join:", " }}</p>
         {% endif %}
       </div>
 
       <div>
-        <label for="id_password" class="block text-sm font-medium text-slate-700 mb-1">
-          {{ form.password.label }} <span aria-hidden="true" class="text-red-600">*</span>
+        <label for="{{ form.password.id_for_label }}" class="block text-sm font-medium text-slate-700 mb-1">
+          {{ form.password.label }}{% if form.password.field.required %} <span aria-hidden="true" class="text-red-600">*</span>{% endif %}
         </label>
         <div class="relative">
-          <input
-            type="password"
-            id="id_password"
-            name="password"
-            autocomplete="new-password"
-            minlength="8"
-            enterkeyhint="done"
-            placeholder="Minimum 8 characters"
-            required
-            {% if form.password.errors %}aria-invalid="true" aria-describedby="id_password_error"{% endif %}
-            class="w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 pr-14 text-sm text-slate-900 focus:border-[#00a09d] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#016b67]"
-          >
+          {{ form.password }}
           <button
             type="button"
             data-toggle-password
-            aria-controls="id_password"
+            aria-controls="{{ form.password.id_for_label }}"
             aria-pressed="false"
             aria-label="Show password"
             class="absolute inset-y-0 right-2 my-auto h-8 px-2 text-xs font-medium text-[#016b67] hover:underline focus-visible:outline-2 focus-visible:outline-[#016b67] rounded"
