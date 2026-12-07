@@ -180,6 +180,12 @@ class User(AbstractBaseUser, PermissionsMixin, AuditModel):
     class Meta:
         db_table = "users"
         ordering = ["-created_at"]
+        permissions = [
+            ("invite_user", "Can invite LP users"),
+            ("approve_user", "Can approve or reject LP users"),
+            ("view_all_entities", "Can view and switch across all legal entities"),
+            ("view_activity_log", "Can view recent activity log"),
+        ]
 
     def sync_legal_entities(self):
         """Sync legal_entities from the legal entities configured on assigned countries."""
@@ -354,6 +360,9 @@ class Document(AuditModel):
     class Meta:
         db_table = "documents"
         ordering = ["-created_at"]
+        permissions = [
+            ("publish_document", "Can publish or unpublish documents"),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=["product", "country", "doc_type"],

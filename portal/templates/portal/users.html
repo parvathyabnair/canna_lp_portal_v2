@@ -1,0 +1,681 @@
+{% extends "portal/app_base.html" %}
+
+{% block title %}Users & Approvals — CANNA LP Portal{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+  <!-- Header -->
+  <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Users &amp; Approvals</h1>
+      <p class="text-sm text-slate-500 mt-0.5">
+        {% if is_global %}
+        Manage portal accounts, invitation onboarding, country mappings, and LP approvals.
+        {% else %}
+        Invite, review country mappings, and approve Licensed Producer accounts in your assigned countries.
+        {% endif %}
+      </p>
+    </div>
+
+    <div class="flex items-center gap-2.5 flex-wrap">
+      {% if perms.portal.invite_user %}
+      <button type="button" data-open-dialog="invite-dialog"
+        class="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg transition-colors whitespace-nowrap cursor-pointer">
+        <svg class="w-4 h-4 text-[#0f766e]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+          aria-hidden="true">
+          <rect width="20" height="16" x="2" y="4" rx="2" />
+          <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+        </svg>
+        + Invite LP User
+      </button>
+      {% endif %}
+      {% if perms.portal.add_user %}
+      <button type="button" data-open-dialog="create-dialog"
+        class="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-[#0f766e] hover:bg-[#0d9488] rounded-lg transition-colors whitespace-nowrap cursor-pointer">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+          <circle cx="9" cy="7" r="4" />
+          <line x1="19" x2="19" y1="8" y2="14" />
+          <line x1="22" x2="16" y1="11" y2="11" />
+        </svg>
+        + Create User
+      </button>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if last_invite %}
+  <div class="rounded-xl border border-emerald-200 bg-emerald-50 p-4 space-y-2">
+    <div class="text-sm font-semibold text-emerald-900">
+      Invitation link generated for {{ last_invite.email }}
+    </div>
+    <p class="text-xs text-emerald-800">
+      An invitation email has been dispatched. You can also copy the one-time onboarding link below:
+    </p>
+    <div class="flex items-center gap-2">
+      <input id="last-invite-url" type="text" readonly value="{{ last_invite.url }}"
+        class="flex-1 px-3 py-2 text-xs font-mono bg-white border border-emerald-200 rounded-lg text-slate-800">
+      <button type="button" data-copy-target="last-invite-url"
+        class="px-3 py-2 text-xs font-semibold text-white bg-[#0f766e] hover:bg-[#0d9488] rounded-lg whitespace-nowrap cursor-pointer">
+        Copy link
+      </button>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Status Navigation Tabs -->
+  <nav aria-label="User status filter" class="border-b border-slate-200 flex items-center gap-1 overflow-x-auto">
+    {% for tab in tabs %}
+    <a href="{% url 'users' %}?status={{ tab.id }}{% if selected_entity_id != 'all' %}&entity={{ selected_entity_id }}{% endif %}{% if search_query %}&q={{ search_query|urlencode }}{% endif %}"
+      {% if status_tab == tab.id %}aria-current="page"{% endif %}
+      class="px-4 py-3 text-sm font-medium border-b-2 transition-colors whitespace-nowrap tabular-nums {% if status_tab == tab.id %}border-[#0f766e] text-[#0f766e] font-semibold{% else %}border-transparent text-slate-500 hover:text-slate-900{% endif %}">
+      {{ tab.label }} ({{ tab.count }})
+    </a>
+    {% endfor %}
+  </nav>
+
+  <!-- Users Table -->
+  <div class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+    {% if not users_list %}
+    <div class="px-6 py-12 text-center text-sm text-slate-500">
+      No users found in this view.
+    </div>
+    {% else %}
+    <div tabindex="0" role="region" aria-label="Users and approvals list" class="overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead>
+          <tr class="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
+            <th scope="col" class="py-3 px-6">Country</th>
+            <th scope="col" class="py-3 px-4">Contact &amp; Email</th>
+            <th scope="col" class="py-3 px-4">Role</th>
+            <th scope="col" class="py-3 px-4">Derived Legal Entity</th>
+            <th scope="col" class="py-3 px-4">Last Login</th>
+            <th scope="col" class="py-3 px-4">Status</th>
+            <th scope="col" class="py-3 px-6 text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100 text-sm">
+          {% for u in users_list %}
+          <tr class="hover:bg-slate-50/80 transition-colors">
+            <td class="py-3.5 px-6 font-medium text-slate-900">
+              {% for c in u.countries.all %}{{ c.name }} ({{ c.code }}){% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}
+            </td>
+            <td class="py-3.5 px-4">
+              <div class="text-slate-900 font-medium">
+                {{ u.get_full_name|default:u.company_name|default:"—" }}
+              </div>
+              <div class="text-xs font-mono text-slate-500">{{ u.email }}</div>
+            </td>
+            <td class="py-3.5 px-4 text-xs font-medium text-slate-700 whitespace-nowrap">
+              {{ u.display_role }}
+            </td>
+            <td class="py-3.5 px-4 text-xs text-slate-600">
+              {% for le in u.legal_entities.all %}{{ le.name }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}
+            </td>
+            <td class="py-3.5 px-4 font-mono text-xs tabular-nums text-slate-500 whitespace-nowrap">
+              {% if u.last_login %}{{ u.last_login|date:"M d, Y H:i" }}{% else %}Never{% endif %}
+            </td>
+            <td class="py-3.5 px-4 text-xs whitespace-nowrap">
+              {% if u.is_invited %}
+              <span class="font-semibold text-teal-700">User action needed</span>
+              {% elif u.status == "active" %}
+              <span class="font-semibold text-emerald-700">Active</span>
+              {% elif u.status == "pending_approval" %}
+              <span class="font-semibold text-amber-700">Pending approval</span>
+              {% elif u.status == "rejected" %}
+              <span class="font-semibold text-red-700">Rejected</span>
+              {% else %}
+              <span class="font-semibold text-slate-500">Deactivated</span>
+              {% endif %}
+            </td>
+            <td class="py-3.5 px-6 text-right">
+              <div class="inline-flex items-center gap-1.5">
+                {% if perms.portal.change_user %}
+                <button type="button" data-edit-user data-action="{% url 'user_edit' u.id %}" data-email="{{ u.email }}"
+                  data-first-name="{{ u.first_name }}" data-last-name="{{ u.last_name }}" data-phone="{{ u.phone }}"
+                  data-role-id="{% with g=u.groups.first %}{{ g.id|default:'' }}{% endwith %}"
+                  data-perms="{{ u.perm_ids_csv }}"
+                  data-countries="{% for c in u.countries.all %}{{ c.code }}{% if not forloop.last %},{% endif %}{% endfor %}"
+                  class="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200/80 rounded-md transition-colors whitespace-nowrap cursor-pointer">
+                  {% if u.status == "pending_approval" and not u.is_invited %}Edit &amp; Map{% else %}Edit{% endif %}
+                </button>
+                {% endif %}
+
+                {% if u.is_invited and perms.portal.invite_user %}
+                <form method="post" action="{% url 'user_resend_invite' u.id %}" class="inline">
+                  {% csrf_token %}
+                  <input type="hidden" name="entity" value="{{ selected_entity_id }}">
+                  <button type="submit"
+                    class="px-2.5 py-1.5 text-xs font-semibold text-[#0f766e] hover:bg-teal-50 rounded-md transition-colors whitespace-nowrap cursor-pointer">
+                    Resend Invite
+                  </button>
+                </form>
+                {% elif u.status == "pending_approval" and not u.is_invited and perms.portal.approve_user %}
+                <form method="post" action="{% url 'user_approve' u.id %}" class="inline">
+                  {% csrf_token %}
+                  <input type="hidden" name="status_tab" value="{{ status_tab }}">
+                  <input type="hidden" name="entity" value="{{ selected_entity_id }}">
+                  <button type="submit"
+                    class="px-2.5 py-1.5 text-xs font-semibold text-white bg-[#0f766e] hover:bg-[#0d9488] rounded-md transition-colors whitespace-nowrap cursor-pointer">
+                    Approve
+                  </button>
+                </form>
+                <button type="button" data-reject-user data-action="{% url 'user_reject' u.id %}"
+                  data-email="{{ u.email }}" data-name="{{ u.get_full_name|default:u.email }}"
+                  class="px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 rounded-md transition-colors whitespace-nowrap cursor-pointer">
+                  Reject
+                </button>
+                {% elif u.id != request.user.id and perms.portal.change_user %}
+                {% if u.status == "active" or u.status == "inactive" %}
+                <form method="post" action="{% url 'user_toggle_status' u.id %}" class="inline">
+                  {% csrf_token %}
+                  <input type="hidden" name="status_tab" value="{{ status_tab }}">
+                  <input type="hidden" name="entity" value="{{ selected_entity_id }}">
+                  <button type="submit"
+                    class="px-2.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap cursor-pointer {% if u.status == 'active' %}text-amber-700 hover:bg-amber-50{% else %}text-emerald-700 hover:bg-emerald-50{% endif %}">
+                    {% if u.status == "active" %}Deactivate{% else %}Activate{% endif %}
+                  </button>
+                </form>
+                {% endif %}
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<!-- Invite LP User Modal (Email mandatory, all others optional & empty by default) -->
+<dialog id="invite-dialog" aria-labelledby="invite-dialog-title" closedby="any"
+  class="m-auto w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-2xl">
+  <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+    <h1 id="invite-dialog-title" class="text-base font-bold text-slate-900">Invite LP User</h1>
+    <button type="button" data-close-dialog="invite-dialog" aria-label="Close Invite LP User modal"
+      class="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer">
+      <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M18 6 6 18" />
+        <path d="m6 6 12 12" />
+      </svg>
+    </button>
+  </div>
+
+  <form method="post" action="{% url 'invite_user' %}" class="p-6 space-y-4">
+    {% csrf_token %}
+    <input type="hidden" name="status_tab" value="{{ status_tab }}">
+    <input type="hidden" name="entity" value="{{ selected_entity_id }}">
+
+    {% if invite_form.errors %}
+    <div role="alert" class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+      {% for field, errs in invite_form.errors.items %}
+      <p>{{ errs|join:", " }}</p>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div>
+        <label for="id_invite_first_name" class="block text-xs font-semibold text-slate-700 mb-1">First Name</label>
+        <input id="id_invite_first_name" name="first_name" type="text"
+          value="{{ invite_form.first_name.value|default:'' }}" autocomplete="given-name"
+          class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-[#0f766e]">
+      </div>
+      <div>
+        <label for="id_invite_last_name" class="block text-xs font-semibold text-slate-700 mb-1">Last Name</label>
+        <input id="id_invite_last_name" name="last_name" type="text"
+          value="{{ invite_form.last_name.value|default:'' }}" autocomplete="family-name"
+          class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-[#0f766e]">
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div>
+        <label for="id_invite_email" class="block text-xs font-semibold text-slate-700 mb-1">
+          Work Email <span aria-hidden="true" class="text-red-600">*</span>
+        </label>
+        <input id="id_invite_email" name="email" type="email" required autofocus autocomplete="email" spellcheck="false"
+          value="{{ invite_form.email.value|default:'' }}"
+          class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-[#0f766e]">
+      </div>
+      <div>
+        <label for="id_invite_phone" class="block text-xs font-semibold text-slate-700 mb-1">Phone</label>
+        <input id="id_invite_phone" name="phone" type="tel" autocomplete="tel"
+          value="{{ invite_form.phone.value|default:'' }}"
+          class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-[#0f766e]">
+      </div>
+    </div>
+
+    <div data-country-group>
+      <label for="id_invite_country" class="block text-xs font-semibold text-slate-700 mb-1.5">Assigned Country</label>
+      <select id="id_invite_country" name="country"
+        class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:border-[#0f766e]">
+        <option value="">— Select a country (optional) —</option>
+        {% for c in assignable_countries %}
+        <option value="{{ c.code }}" data-entity-name="{{ c.legal_entity.name }}" {% if invite_form.country.value == c.code %}selected{% endif %}>
+          {{ c.name }} ({{ c.code }})
+        </option>
+        {% endfor %}
+      </select>
+      <p class="mt-1.5 text-[11px] text-slate-500">
+        Auto-derived Legal Entity:
+        <span data-derived-entity class="font-medium text-slate-700">—</span>
+      </p>
+    </div>
+
+    <div class="pt-3 border-t border-slate-200 flex justify-end gap-2">
+      <button type="button" data-close-dialog="invite-dialog"
+        class="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer">
+        Cancel
+      </button>
+      <button type="submit"
+        class="px-4 py-2 text-sm font-semibold text-white bg-[#0f766e] hover:bg-[#0d9488] rounded-lg cursor-pointer">
+        Send Invite
+      </button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Create User Modal -->
+<dialog id="create-dialog" aria-labelledby="create-dialog-title" closedby="any"
+  class="m-auto w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-2xl">
+  <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+    <h1 id="create-dialog-title" class="text-base font-bold text-slate-900">Create User</h1>
+    <button type="button" data-close-dialog="create-dialog" aria-label="Close Create User modal"
+      class="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer">
+      <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M18 6 6 18" />
+        <path d="m6 6 12 12" />
+      </svg>
+    </button>
+  </div>
+
+  <form method="post" action="{% url 'create_user' %}" class="p-6 space-y-4">
+    {% csrf_token %}
+    <input type="hidden" name="status_tab" value="{{ status_tab }}">
+    <input type="hidden" name="entity" value="{{ selected_entity_id }}">
+
+    {% if create_form.errors %}
+    <div role="alert" class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+      {% for field, errs in create_form.errors.items %}
+      <p>{{ errs|join:", " }}</p>
+      {% endfor %}
+    </div>
+    {% endif %}
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div>
+        <label for="id_create_first_name" class="block text-xs font-semibold text-slate-700 mb-1">First Name</label>
+        <input id="id_create_first_name" name="first_name" type="text"
+          value="{{ create_form.first_name.value|default:'' }}"
+          class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-[#0f766e]">
+      </div>
+      <div>
+        <label for="id_create_last_name" class="block text-xs font-semibold text-slate-700 mb-1">Last Name</label>
+        <input id="id_create_last_name" name="last_name" type="text"
+          value="{{ create_form.last_name.value|default:'' }}"
+          class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-[#0f766e]">
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div>
+        <label for="id_create_email" class="block text-xs font-semibold text-slate-700 mb-1">
+          Email <span aria-hidden="true" class="text-red-600">*</span>
+        </label>
+        <input id="id_create_email" name="email" type="email" required autofocus spellcheck="false"
+          value="{{ create_form.email.value|default:'' }}"
+          class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-[#0f766e]">
+      </div>
+      <div>
+        <label for="id_create_role" class="block text-xs font-semibold text-slate-700 mb-1">Role Template
+          (Group)</label>
+        <select id="id_create_role" name="role" data-role-template
+          class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:border-[#0f766e]">
+          <option value="">— Custom / No template —</option>
+          {% for g in role_groups %}
+          <option value="{{ g.id }}" {% if create_form.role.value == g.id|stringformat:"s" %}selected{% endif %}>{{ g.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div>
+        <label for="id_create_phone" class="block text-xs font-semibold text-slate-700 mb-1">Phone</label>
+        <input id="id_create_phone" name="phone" type="tel" value="{{ create_form.phone.value|default:'' }}"
+          class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-[#0f766e]">
+      </div>
+      <div>
+        <label for="id_create_password" class="block text-xs font-semibold text-slate-700 mb-1">
+          Initial Password <span aria-hidden="true" class="text-red-600">*</span>
+        </label>
+        <input id="id_create_password" name="password" type="password" required minlength="8"
+          autocomplete="new-password"
+          class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-[#0f766e]">
+      </div>
+    </div>
+
+    <div data-country-group>
+      <fieldset>
+        <legend class="block text-xs font-semibold text-slate-700 mb-1.5">Countries</legend>
+        <div
+          class="grid grid-cols-1 sm:grid-cols-2 gap-2 p-3 bg-slate-50 rounded-lg border border-slate-200 max-h-40 overflow-y-auto">
+          {% for c in assignable_countries %}
+          <label class="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+            <input type="checkbox" name="countries" value="{{ c.code }}" data-entity-name="{{ c.legal_entity.name }}"
+              class="rounded border-slate-300">
+            <span>{{ c.name }} ({{ c.code }})</span>
+          </label>
+          {% empty %}
+          <p class="text-xs text-slate-500 col-span-2">No countries configured yet.</p>
+          {% endfor %}
+        </div>
+      </fieldset>
+      <p class="mt-1.5 text-[11px] text-slate-500">
+        Auto-derived Legal Entity:
+        <span data-derived-entity class="font-medium text-slate-700">—</span>
+      </p>
+    </div>
+
+    {% if grouped_permissions %}
+    <fieldset>
+      <legend class="block text-xs font-semibold text-slate-700 mb-1.5">
+        User Permissions <span class="font-normal text-slate-500">(selecting a template pre-fills these; customize
+          freely)</span>
+      </legend>
+      <div class="p-3 bg-slate-50 rounded-lg border border-slate-200 max-h-48 overflow-y-auto space-y-3"
+        data-perm-group>
+        {% for module_name, perms_list in grouped_permissions %}
+        <div>
+          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">{{ module_name }}</div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            {% for p in perms_list %}
+            <label class="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+              <input type="checkbox" name="permissions" value="{{ p.id }}" class="rounded border-slate-300">
+              <span>{{ p.name }}</span>
+            </label>
+            {% endfor %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </fieldset>
+    {% endif %}
+
+    <div class="pt-3 border-t border-slate-200 flex justify-end gap-2">
+      <button type="button" data-close-dialog="create-dialog"
+        class="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer">
+        Cancel
+      </button>
+      <button type="submit"
+        class="px-4 py-2 text-sm font-semibold text-white bg-[#0f766e] hover:bg-[#0d9488] rounded-lg cursor-pointer">
+        Create User
+      </button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Edit & Map User Modal -->
+<dialog id="edit-dialog" aria-labelledby="edit-dialog-title" closedby="any"
+  class="m-auto w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-2xl">
+  <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+    <h1 id="edit-dialog-title" class="text-base font-bold text-slate-900">Edit &amp; Map User</h1>
+    <button type="button" data-close-dialog="edit-dialog" aria-label="Close Edit User modal"
+      class="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer">
+      <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M18 6 6 18" />
+        <path d="m6 6 12 12" />
+      </svg>
+    </button>
+  </div>
+
+  <form id="edit-user-form" method="post" action="#" class="p-6 space-y-4">
+    {% csrf_token %}
+    <input type="hidden" name="status_tab" value="{{ status_tab }}">
+    <input type="hidden" name="entity" value="{{ selected_entity_id }}">
+    <input type="hidden" name="permissions_submitted" value="1">
+
+    <p id="edit-user-email" class="text-xs font-mono text-slate-500"></p>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div>
+        <label for="id_edit_first_name" class="block text-xs font-semibold text-slate-700 mb-1">First Name</label>
+        <input id="id_edit_first_name" name="first_name" type="text" autofocus
+          class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-[#0f766e]">
+      </div>
+      <div>
+        <label for="id_edit_last_name" class="block text-xs font-semibold text-slate-700 mb-1">Last Name</label>
+        <input id="id_edit_last_name" name="last_name" type="text"
+          class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-[#0f766e]">
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div>
+        <label for="id_edit_phone" class="block text-xs font-semibold text-slate-700 mb-1">Phone</label>
+        <input id="id_edit_phone" name="phone" type="tel"
+          class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-[#0f766e]">
+      </div>
+      <div>
+        <label for="id_edit_role" class="block text-xs font-semibold text-slate-700 mb-1">Role Template (Group)</label>
+        <select id="id_edit_role" name="role" data-role-template
+          class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:border-[#0f766e]">
+          <option value="">— Custom / No template —</option>
+          {% for g in role_groups %}
+          <option value="{{ g.id }}">{{ g.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+
+    <div data-country-group>
+      <fieldset>
+        <legend class="block text-xs font-semibold text-slate-700 mb-1.5">Operating Countries</legend>
+        <div
+          class="grid grid-cols-1 sm:grid-cols-2 gap-2 p-3 bg-slate-50 rounded-lg border border-slate-200 max-h-40 overflow-y-auto">
+          {% for c in assignable_countries %}
+          <label class="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+            <input type="checkbox" name="countries" value="{{ c.code }}" data-entity-name="{{ c.legal_entity.name }}"
+              class="rounded border-slate-300">
+            <span>{{ c.name }} ({{ c.code }})</span>
+          </label>
+          {% endfor %}
+        </div>
+      </fieldset>
+      <p class="mt-1.5 text-[11px] text-slate-500">
+        Auto-derived Legal Entity:
+        <span data-derived-entity class="font-medium text-slate-700">—</span>
+      </p>
+    </div>
+
+    {% if grouped_permissions %}
+    <fieldset>
+      <legend class="block text-xs font-semibold text-slate-700 mb-1.5">
+        User Permissions <span class="font-normal text-slate-500">(add or revoke individual permissions)</span>
+      </legend>
+      <div class="p-3 bg-slate-50 rounded-lg border border-slate-200 max-h-48 overflow-y-auto space-y-3"
+        data-perm-group>
+        {% for module_name, perms_list in grouped_permissions %}
+        <div>
+          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1">{{ module_name }}</div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            {% for p in perms_list %}
+            <label class="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+              <input type="checkbox" name="permissions" value="{{ p.id }}" class="rounded border-slate-300">
+              <span>{{ p.name }}</span>
+            </label>
+            {% endfor %}
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+    </fieldset>
+    {% endif %}
+
+    <div class="pt-3 border-t border-slate-200 flex justify-end gap-2">
+      <button type="button" data-close-dialog="edit-dialog"
+        class="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer">
+        Cancel
+      </button>
+      <button type="submit"
+        class="px-4 py-2 text-sm font-semibold text-white bg-[#0f766e] hover:bg-[#0d9488] rounded-lg cursor-pointer">
+        Save changes
+      </button>
+    </div>
+  </form>
+</dialog>
+
+<!-- Reject Confirmation Modal -->
+<dialog id="reject-dialog" aria-labelledby="reject-dialog-title" closedby="any"
+  class="m-auto w-full max-w-md rounded-xl border border-slate-200 bg-white p-0 shadow-2xl">
+  <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+    <h1 id="reject-dialog-title" class="text-base font-bold text-slate-900">Reject LP Application</h1>
+    <button type="button" data-close-dialog="reject-dialog" aria-label="Close Reject modal"
+      class="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer">
+      <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M18 6 6 18" />
+        <path d="m6 6 12 12" />
+      </svg>
+    </button>
+  </div>
+
+  <form id="reject-user-form" method="post" action="#" class="p-6 space-y-4">
+    {% csrf_token %}
+    <input type="hidden" name="status_tab" value="{{ status_tab }}">
+    <input type="hidden" name="entity" value="{{ selected_entity_id }}">
+    <p class="text-sm text-slate-600">
+      Provide an optional reason for declining <strong id="reject-target-label"></strong>:
+    </p>
+    <label for="id_rejection_reason" class="sr-only">Rejection reason</label>
+    <textarea id="id_rejection_reason" name="rejection_reason" rows="3"
+      placeholder="e.g., Unable to verify Licensed Producer credentials"
+      class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:border-red-500"></textarea>
+    <div class="flex justify-end gap-2">
+      <button type="button" autofocus data-close-dialog="reject-dialog"
+        class="px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer">
+        Cancel
+      </button>
+      <button type="submit"
+        class="px-4 py-2 text-sm font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg cursor-pointer">
+        Confirm Rejection
+      </button>
+    </div>
+  </form>
+</dialog>
+
+{{ group_perm_map|json_script:"group-perm-map" }}
+
+<script>
+  const groupPermMapEl = document.getElementById("group-perm-map");
+  const groupPermMap = groupPermMapEl ? JSON.parse(groupPermMapEl.textContent) : {};
+
+  // Applying a Role Template (Group) pre-fills permission checkboxes in that form
+  document.querySelectorAll("[data-role-template]").forEach((selectEl) => {
+    selectEl.addEventListener("change", () => {
+      const form = selectEl.closest("form");
+      if (!form) return;
+      const permGroup = form.querySelector("[data-perm-group]");
+      if (!permGroup) return;
+      const permIds = new Set((groupPermMap[selectEl.value] || []).map(String));
+      permGroup.querySelectorAll('input[type="checkbox"][name="permissions"]').forEach((cb) => {
+        cb.checked = permIds.has(cb.value);
+      });
+    });
+  });
+
+  // Update auto-derived Legal Entity preview whenever country selection changes
+  function updateDerivedEntities(group) {
+    const out = group.querySelector("[data-derived-entity]");
+    if (!out) return;
+    const names = new Set();
+    const select = group.querySelector('select[name="country"]');
+    if (select && select.selectedOptions.length) {
+      const n = select.selectedOptions[0].getAttribute("data-entity-name");
+      if (n) names.add(n);
+    }
+    group.querySelectorAll('input[type="checkbox"][name="countries"]:checked').forEach((cb) => {
+      const n = cb.getAttribute("data-entity-name");
+      if (n) names.add(n);
+    });
+    out.textContent = names.size ? Array.from(names).join(", ") : "—";
+  }
+
+  document.querySelectorAll("[data-country-group]").forEach((group) => {
+    updateDerivedEntities(group);
+    group.addEventListener("change", () => updateDerivedEntities(group));
+  });
+
+  // Open / close native <dialog> modals
+  document.querySelectorAll("[data-open-dialog]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.getElementById(btn.getAttribute("data-open-dialog"))?.showModal();
+    });
+  });
+
+  document.querySelectorAll("[data-close-dialog]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.getElementById(btn.getAttribute("data-close-dialog"))?.close();
+    });
+  });
+
+  // Populate Edit & Map dialog
+  document.querySelectorAll("[data-edit-user]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const dialog = document.getElementById("edit-dialog");
+      const form = document.getElementById("edit-user-form");
+      form.action = btn.getAttribute("data-action");
+      document.getElementById("edit-user-email").textContent = btn.getAttribute("data-email") || "";
+      document.getElementById("id_edit_first_name").value = btn.getAttribute("data-first-name") || "";
+      document.getElementById("id_edit_last_name").value = btn.getAttribute("data-last-name") || "";
+      document.getElementById("id_edit_phone").value = btn.getAttribute("data-phone") || "";
+      const roleSelect = document.getElementById("id_edit_role");
+      if (roleSelect) roleSelect.value = btn.getAttribute("data-role-id") || "";
+
+      const assigned = new Set((btn.getAttribute("data-countries") || "").split(",").filter(Boolean));
+      const group = dialog.querySelector("[data-country-group]");
+      group.querySelectorAll('input[type="checkbox"][name="countries"]').forEach((cb) => {
+        cb.checked = assigned.has(cb.value);
+      });
+      updateDerivedEntities(group);
+
+      const userPermIds = new Set((btn.getAttribute("data-perms") || "").split(",").filter(Boolean));
+      const permGroup = dialog.querySelector("[data-perm-group]");
+      if (permGroup) {
+        permGroup.querySelectorAll('input[type="checkbox"][name="permissions"]').forEach((cb) => {
+          cb.checked = userPermIds.has(cb.value);
+        });
+      }
+      dialog.showModal();
+    });
+  });
+
+  // Populate Reject dialog
+  document.querySelectorAll("[data-reject-user]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const form = document.getElementById("reject-user-form");
+      form.action = btn.getAttribute("data-action");
+      document.getElementById("reject-target-label").textContent = btn.getAttribute("data-name") || "";
+      document.getElementById("id_rejection_reason").value = "";
+      document.getElementById("reject-dialog").showModal();
+    });
+  });
+
+  // Copy generated invite link
+  document.querySelectorAll("[data-copy-target]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const input = document.getElementById(btn.getAttribute("data-copy-target"));
+      if (!input) return;
+      await navigator.clipboard.writeText(input.value);
+      btn.textContent = "Copied";
+    });
+  });
+
+  // Reopen modal if server-side form validation failed
+  const reopenModal = "{{ open_modal }}";
+  if (reopenModal === "invite") document.getElementById("invite-dialog")?.showModal();
+  if (reopenModal === "create") document.getElementById("create-dialog")?.showModal();
+</script>
+{% endblock %}

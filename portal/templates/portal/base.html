@@ -1,0 +1,41 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}CANNA LP Portal{% endblock %}</title>
+  <link rel="stylesheet" href="{% static 'css/portal.css' %}">
+</head>
+
+<body class="min-h-screen bg-[#f8f9fa] text-slate-900 antialiased flex items-center justify-center px-4 py-8">
+  <main class="w-full {% block card_width %}max-w-md{% endblock %}">
+    <div class="bg-white border border-slate-200 rounded-xl shadow-sm p-8">
+      {% block card_header %}
+      <div class="mb-6 text-center">
+        <p class="text-xs font-bold uppercase tracking-widest text-[#016b67]">CANNA LP Portal</p>
+        <h1 class="mt-1 text-2xl font-bold text-slate-900">{% block heading %}{% endblock %}</h1>
+        {% block subheading %}{% endblock %}
+      </div>
+      {% endblock %}
+
+      {% block content %}{% endblock %}
+    </div>
+  </main>
+
+  <script>
+    document.querySelectorAll("[data-toggle-password]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const input = document.getElementById(btn.getAttribute("aria-controls"));
+        if (!input) return;
+        const show = input.type === "password";
+        input.type = show ? "text" : "password";
+        btn.setAttribute("aria-pressed", String(show));
+        btn.textContent = show ? "Hide" : "Show";
+      });
+    });
+  </script>
+</body>
+
+</html>
