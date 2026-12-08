@@ -154,27 +154,35 @@ def _user_display_role(user):
     return "Superuser" if user.is_superuser else "Custom Permissions"
 
 
+_MANAGED_PERM_FILTER = Q(content_type__app_label="portal") | Q(
+    content_type__app_label="auth",
+    codename__in=("view_group", "change_group"),
+)
+
+
 def _assignable_permissions_queryset(user):
     """
-    Return portal permissions this user is allowed to grant.
+    Return portal + group-matrix permissions this user is allowed to grant.
     Non-superusers can only assign permissions they already hold (prevents escalation).
     """
     base = (
-        Permission.objects.filter(content_type__app_label="portal")
+        Permission.objects.filter(_MANAGED_PERM_FILTER)
         .select_related("content_type")
         .order_by("content_type__model", "codename")
     )
     if user.is_superuser:
         return base
-    return user.user_permissions.filter(content_type__app_label="portal").select_related(
-        "content_type"
-    ).order_by("content_type__model", "codename")
+    return (
+        user.user_permissions.filter(_MANAGED_PERM_FILTER)
+        .select_related("content_type")
+        .order_by("content_type__model", "codename")
+    )
 
 
 def _assignable_groups_queryset(user, assignable_perms):
     """
     Return Group templates this user is allowed to select.
-    Non-superusers can only pick templates whose portal permissions are a subset of theirs.
+    Non-superusers can only pick templates whose managed permissions are a subset of theirs.
     """
     all_groups = Group.objects.prefetch_related("permissions__content_type").order_by("name")
     if user.is_superuser:
@@ -183,10 +191,16 @@ def _assignable_groups_queryset(user, assignable_perms):
     allowed_ids = set(assignable_perms.values_list("pk", flat=True))
     permitted_group_ids = []
     for g in all_groups:
-        group_portal_perm_ids = {
-            p.pk for p in g.permissions.all() if p.content_type.app_label == "portal"
+        group_managed_perm_ids = {
+            p.pk
+            for p in g.permissions.all()
+            if p.content_type.app_label == "portal"
+            or (
+                p.content_type.app_label == "auth"
+                and p.codename in ("view_group", "change_group")
+            )
         }
-        if group_portal_perm_ids.issubset(allowed_ids):
+        if group_managed_perm_ids.issubset(allowed_ids):
             permitted_group_ids.append(g.pk)
     return Group.objects.filter(pk__in=permitted_group_ids).order_by("name")
 
@@ -1395,158 +1409,6 @@ def entity_create_view(request):
     )
     messages.success(request, f"Created legal entity {entity.name} ({entity.code}).")
     return _entities_redirect(request.POST.get("entity", "all"))
-
-
-PERMISSION_MATRIX_MODULES = [
-    ("Legal Entities", "view_legalentity", "add_legalentity", "change_legalentity", "delete_legalentity", None),
-    ("Countries", "view_country", "add_country", "change_country", "delete_country", None),
-    ("Product Categories", "view_productcategory", "add_productcategory", "change_productcategory", "delete_productcategory", None),
-    ("Products", "view_product", "add_product", "change_product", "delete_product", None),
-    ("Packaging Variants", "view_productpackaging", "add_productpackaging", "change_productpackaging", "delete_productpackaging", None),
-    ("Document Types", "view_documenttype", "add_documenttype", "change_documenttype", "delete_documenttype", None),
-    ("Documents", "view_document", "add_document", "change_document", "delete_document", "publish_document"),
-    ("Batches", "view_batch", "add_batch", "change_batch", "delete_batch", None),
-    ("Batch Upload Queue", "view_batchuploadqueue", "add_batchuploadqueue", "change_batchuploadqueue", "delete_batchuploadqueue", None),
-    ("Users", "view_user", "add_user", "change_user", "delete_user", None),
-    ("LP Invitations & Approvals", None, "invite_user", None, None, "approve_user"),
-    ("Global Workspace Scope", "view_all_entities", None, None, None, None),
-    ("Activity Log", "view_activity_log", None, None, None, None),
-    ("Outgoing Email Config", "view_outgoingmailconfig", "add_outgoingmailconfig", "change_outgoingmailconfig", "delete_outgoingmailconfig", None),
-    ("Incoming Email Config", "view_incomingmailconfig", "add_incomingmailconfig", "change_incomingmailconfig", "delete_incomingmailconfig", None),
-]
-
-
-def _permissions_redirect(group_id=None):
-    if group_id:
-        return redirect(f"{reverse('permissions_matrix')}?{urlencode({'group': group_id})}")
-    return redirect("permissions_matrix")
-
-
-def _build_permissions_context(request, selected_group=None, group_form=None, open_modal=""):
-    """Build template context for the Permissions Matrix screen."""
-    ctx = _shell_context(request, "permissions")
-    groups = list(Group.objects.prefetch_related("permissions").order_by("name"))
-    if selected_group is None:
-        req_group_id = request.GET.get("group")
-        if req_group_id:
-            selected_group = next((g for g in groups if str(g.pk) == str(req_group_id)), None)
-        if selected_group is None and groups:
-            selected_group = groups[0]
-
-    perms_by_code = {
-        p.codename: p
-        for p in Permission.objects.filter(content_type__app_label="portal")
-    }
-    selected_perm_ids = (
-        set(selected_group.permissions.values_list("pk", flat=True))
-        if selected_group
-        else set()
-    )
-
-    matrix_rows = []
-    for label, read_c, create_c, edit_c, delete_c, publish_c in PERMISSION_MATRIX_MODULES:
-        def _cell(codename):
-            perm = perms_by_code.get(codename) if codename else None
-            return {
-                "perm": perm,
-                "checked": perm.pk in selected_perm_ids if perm else False,
-            }
-
-        matrix_rows.append(
-            {
-                "label": label,
-                "read": _cell(read_c),
-                "create": _cell(create_c),
-                "edit": _cell(edit_c),
-                "delete": _cell(delete_c),
-                "publish": _cell(publish_c),
-            }
-        )
-
-    ctx.update(
-        {
-            "groups_list": groups,
-            "selected_group": selected_group,
-            "matrix_rows": matrix_rows,
-            "group_form": group_form or GroupCreateForm(),
-            "open_modal": open_modal,
-            "can_manage_groups": request.user.is_superuser,
-        }
-    )
-    return ctx
-
-
-@login_required
-def permissions_matrix_view(request):
-    """Render the module-level Permissions Matrix across Django Groups."""
-    if not (request.user.is_superuser or request.user.has_perm("auth.view_group")):
-        raise PermissionDenied
-    return render(
-        request,
-        "portal/permissions.html",
-        _build_permissions_context(request),
-    )
-
-
-@login_required
-@require_POST
-def permissions_matrix_save_view(request, group_id):
-    """Superuser-only endpoint to map module permissions onto a Django Group."""
-    if not request.user.is_superuser:
-        raise PermissionDenied
-
-    target_group = get_object_or_404(Group, pk=group_id)
-    selected_perm_ids = request.POST.getlist("permissions")
-    allowed_perms = list(
-        Permission.objects.filter(
-            content_type__app_label="portal",
-            pk__in=selected_perm_ids,
-        )
-    )
-    target_group.permissions.set(allowed_perms)
-
-    if request.POST.get("sync_members") == "1":
-        portal_perm_ids = set(
-            Permission.objects.filter(content_type__app_label="portal").values_list(
-                "pk", flat=True
-            )
-        )
-        for member in target_group.user_set.filter(is_superuser=False):
-            non_portal = member.user_permissions.exclude(pk__in=portal_perm_ids)
-            member.user_permissions.set(allowed_perms + list(non_portal))
-
-    messages.success(request, f"Saved module permissions for group '{target_group.name}'.")
-    return _permissions_redirect(target_group.pk)
-
-
-@login_required
-@require_POST
-def group_create_view(request):
-    """Superuser-only endpoint to create a new Django Group role template."""
-    if not request.user.is_superuser:
-        raise PermissionDenied
-
-    form = GroupCreateForm(request.POST)
-    if not form.is_valid():
-        return render(
-            request,
-            "portal/permissions.html",
-            _build_permissions_context(
-                request,
-                group_form=form,
-                open_modal="create-group",
-            ),
-        )
-
-    new_group = Group.objects.create(name=form.cleaned_data["name"])
-    copy_from = form.cleaned_data.get("copy_from")
-    if copy_from is not None:
-        new_group.permissions.set(copy_from.permissions.all())
-
-    messages.success(request, f"Created group '{new_group.name}'.")
-    return _permissions_redirect(new_group.pk)
-
-
 @login_required
 @require_POST
 @permission_required("portal.change_legalentity", raise_exception=True)
@@ -1572,158 +1434,6 @@ def entity_edit_view(request, entity_id):
     entity.save()
     messages.success(request, f"Updated legal entity {entity.name} ({entity.code}).")
     return _entities_redirect(request.POST.get("entity", "all"))
-
-
-PERMISSION_MATRIX_MODULES = [
-    ("Legal Entities", "view_legalentity", "add_legalentity", "change_legalentity", "delete_legalentity", None),
-    ("Countries", "view_country", "add_country", "change_country", "delete_country", None),
-    ("Product Categories", "view_productcategory", "add_productcategory", "change_productcategory", "delete_productcategory", None),
-    ("Products", "view_product", "add_product", "change_product", "delete_product", None),
-    ("Packaging Variants", "view_productpackaging", "add_productpackaging", "change_productpackaging", "delete_productpackaging", None),
-    ("Document Types", "view_documenttype", "add_documenttype", "change_documenttype", "delete_documenttype", None),
-    ("Documents", "view_document", "add_document", "change_document", "delete_document", "publish_document"),
-    ("Batches", "view_batch", "add_batch", "change_batch", "delete_batch", None),
-    ("Batch Upload Queue", "view_batchuploadqueue", "add_batchuploadqueue", "change_batchuploadqueue", "delete_batchuploadqueue", None),
-    ("Users", "view_user", "add_user", "change_user", "delete_user", None),
-    ("LP Invitations & Approvals", None, "invite_user", None, None, "approve_user"),
-    ("Global Workspace Scope", "view_all_entities", None, None, None, None),
-    ("Activity Log", "view_activity_log", None, None, None, None),
-    ("Outgoing Email Config", "view_outgoingmailconfig", "add_outgoingmailconfig", "change_outgoingmailconfig", "delete_outgoingmailconfig", None),
-    ("Incoming Email Config", "view_incomingmailconfig", "add_incomingmailconfig", "change_incomingmailconfig", "delete_incomingmailconfig", None),
-]
-
-
-def _permissions_redirect(group_id=None):
-    if group_id:
-        return redirect(f"{reverse('permissions_matrix')}?{urlencode({'group': group_id})}")
-    return redirect("permissions_matrix")
-
-
-def _build_permissions_context(request, selected_group=None, group_form=None, open_modal=""):
-    """Build template context for the Permissions Matrix screen."""
-    ctx = _shell_context(request, "permissions")
-    groups = list(Group.objects.prefetch_related("permissions").order_by("name"))
-    if selected_group is None:
-        req_group_id = request.GET.get("group")
-        if req_group_id:
-            selected_group = next((g for g in groups if str(g.pk) == str(req_group_id)), None)
-        if selected_group is None and groups:
-            selected_group = groups[0]
-
-    perms_by_code = {
-        p.codename: p
-        for p in Permission.objects.filter(content_type__app_label="portal")
-    }
-    selected_perm_ids = (
-        set(selected_group.permissions.values_list("pk", flat=True))
-        if selected_group
-        else set()
-    )
-
-    matrix_rows = []
-    for label, read_c, create_c, edit_c, delete_c, publish_c in PERMISSION_MATRIX_MODULES:
-        def _cell(codename):
-            perm = perms_by_code.get(codename) if codename else None
-            return {
-                "perm": perm,
-                "checked": perm.pk in selected_perm_ids if perm else False,
-            }
-
-        matrix_rows.append(
-            {
-                "label": label,
-                "read": _cell(read_c),
-                "create": _cell(create_c),
-                "edit": _cell(edit_c),
-                "delete": _cell(delete_c),
-                "publish": _cell(publish_c),
-            }
-        )
-
-    ctx.update(
-        {
-            "groups_list": groups,
-            "selected_group": selected_group,
-            "matrix_rows": matrix_rows,
-            "group_form": group_form or GroupCreateForm(),
-            "open_modal": open_modal,
-            "can_manage_groups": request.user.is_superuser,
-        }
-    )
-    return ctx
-
-
-@login_required
-def permissions_matrix_view(request):
-    """Render the module-level Permissions Matrix across Django Groups."""
-    if not (request.user.is_superuser or request.user.has_perm("auth.view_group")):
-        raise PermissionDenied
-    return render(
-        request,
-        "portal/permissions.html",
-        _build_permissions_context(request),
-    )
-
-
-@login_required
-@require_POST
-def permissions_matrix_save_view(request, group_id):
-    """Superuser-only endpoint to map module permissions onto a Django Group."""
-    if not request.user.is_superuser:
-        raise PermissionDenied
-
-    target_group = get_object_or_404(Group, pk=group_id)
-    selected_perm_ids = request.POST.getlist("permissions")
-    allowed_perms = list(
-        Permission.objects.filter(
-            content_type__app_label="portal",
-            pk__in=selected_perm_ids,
-        )
-    )
-    target_group.permissions.set(allowed_perms)
-
-    if request.POST.get("sync_members") == "1":
-        portal_perm_ids = set(
-            Permission.objects.filter(content_type__app_label="portal").values_list(
-                "pk", flat=True
-            )
-        )
-        for member in target_group.user_set.filter(is_superuser=False):
-            non_portal = member.user_permissions.exclude(pk__in=portal_perm_ids)
-            member.user_permissions.set(allowed_perms + list(non_portal))
-
-    messages.success(request, f"Saved module permissions for group '{target_group.name}'.")
-    return _permissions_redirect(target_group.pk)
-
-
-@login_required
-@require_POST
-def group_create_view(request):
-    """Superuser-only endpoint to create a new Django Group role template."""
-    if not request.user.is_superuser:
-        raise PermissionDenied
-
-    form = GroupCreateForm(request.POST)
-    if not form.is_valid():
-        return render(
-            request,
-            "portal/permissions.html",
-            _build_permissions_context(
-                request,
-                group_form=form,
-                open_modal="create-group",
-            ),
-        )
-
-    new_group = Group.objects.create(name=form.cleaned_data["name"])
-    copy_from = form.cleaned_data.get("copy_from")
-    if copy_from is not None:
-        new_group.permissions.set(copy_from.permissions.all())
-
-    messages.success(request, f"Created group '{new_group.name}'.")
-    return _permissions_redirect(new_group.pk)
-
-
 @login_required
 @require_POST
 @permission_required("portal.delete_legalentity", raise_exception=True)
@@ -1740,158 +1450,6 @@ def entity_delete_view(request, entity_id):
             f"Cannot delete {label} while countries or catalog records are linked to it.",
         )
     return _entities_redirect(request.POST.get("entity", "all"))
-
-
-PERMISSION_MATRIX_MODULES = [
-    ("Legal Entities", "view_legalentity", "add_legalentity", "change_legalentity", "delete_legalentity", None),
-    ("Countries", "view_country", "add_country", "change_country", "delete_country", None),
-    ("Product Categories", "view_productcategory", "add_productcategory", "change_productcategory", "delete_productcategory", None),
-    ("Products", "view_product", "add_product", "change_product", "delete_product", None),
-    ("Packaging Variants", "view_productpackaging", "add_productpackaging", "change_productpackaging", "delete_productpackaging", None),
-    ("Document Types", "view_documenttype", "add_documenttype", "change_documenttype", "delete_documenttype", None),
-    ("Documents", "view_document", "add_document", "change_document", "delete_document", "publish_document"),
-    ("Batches", "view_batch", "add_batch", "change_batch", "delete_batch", None),
-    ("Batch Upload Queue", "view_batchuploadqueue", "add_batchuploadqueue", "change_batchuploadqueue", "delete_batchuploadqueue", None),
-    ("Users", "view_user", "add_user", "change_user", "delete_user", None),
-    ("LP Invitations & Approvals", None, "invite_user", None, None, "approve_user"),
-    ("Global Workspace Scope", "view_all_entities", None, None, None, None),
-    ("Activity Log", "view_activity_log", None, None, None, None),
-    ("Outgoing Email Config", "view_outgoingmailconfig", "add_outgoingmailconfig", "change_outgoingmailconfig", "delete_outgoingmailconfig", None),
-    ("Incoming Email Config", "view_incomingmailconfig", "add_incomingmailconfig", "change_incomingmailconfig", "delete_incomingmailconfig", None),
-]
-
-
-def _permissions_redirect(group_id=None):
-    if group_id:
-        return redirect(f"{reverse('permissions_matrix')}?{urlencode({'group': group_id})}")
-    return redirect("permissions_matrix")
-
-
-def _build_permissions_context(request, selected_group=None, group_form=None, open_modal=""):
-    """Build template context for the Permissions Matrix screen."""
-    ctx = _shell_context(request, "permissions")
-    groups = list(Group.objects.prefetch_related("permissions").order_by("name"))
-    if selected_group is None:
-        req_group_id = request.GET.get("group")
-        if req_group_id:
-            selected_group = next((g for g in groups if str(g.pk) == str(req_group_id)), None)
-        if selected_group is None and groups:
-            selected_group = groups[0]
-
-    perms_by_code = {
-        p.codename: p
-        for p in Permission.objects.filter(content_type__app_label="portal")
-    }
-    selected_perm_ids = (
-        set(selected_group.permissions.values_list("pk", flat=True))
-        if selected_group
-        else set()
-    )
-
-    matrix_rows = []
-    for label, read_c, create_c, edit_c, delete_c, publish_c in PERMISSION_MATRIX_MODULES:
-        def _cell(codename):
-            perm = perms_by_code.get(codename) if codename else None
-            return {
-                "perm": perm,
-                "checked": perm.pk in selected_perm_ids if perm else False,
-            }
-
-        matrix_rows.append(
-            {
-                "label": label,
-                "read": _cell(read_c),
-                "create": _cell(create_c),
-                "edit": _cell(edit_c),
-                "delete": _cell(delete_c),
-                "publish": _cell(publish_c),
-            }
-        )
-
-    ctx.update(
-        {
-            "groups_list": groups,
-            "selected_group": selected_group,
-            "matrix_rows": matrix_rows,
-            "group_form": group_form or GroupCreateForm(),
-            "open_modal": open_modal,
-            "can_manage_groups": request.user.is_superuser,
-        }
-    )
-    return ctx
-
-
-@login_required
-def permissions_matrix_view(request):
-    """Render the module-level Permissions Matrix across Django Groups."""
-    if not (request.user.is_superuser or request.user.has_perm("auth.view_group")):
-        raise PermissionDenied
-    return render(
-        request,
-        "portal/permissions.html",
-        _build_permissions_context(request),
-    )
-
-
-@login_required
-@require_POST
-def permissions_matrix_save_view(request, group_id):
-    """Superuser-only endpoint to map module permissions onto a Django Group."""
-    if not request.user.is_superuser:
-        raise PermissionDenied
-
-    target_group = get_object_or_404(Group, pk=group_id)
-    selected_perm_ids = request.POST.getlist("permissions")
-    allowed_perms = list(
-        Permission.objects.filter(
-            content_type__app_label="portal",
-            pk__in=selected_perm_ids,
-        )
-    )
-    target_group.permissions.set(allowed_perms)
-
-    if request.POST.get("sync_members") == "1":
-        portal_perm_ids = set(
-            Permission.objects.filter(content_type__app_label="portal").values_list(
-                "pk", flat=True
-            )
-        )
-        for member in target_group.user_set.filter(is_superuser=False):
-            non_portal = member.user_permissions.exclude(pk__in=portal_perm_ids)
-            member.user_permissions.set(allowed_perms + list(non_portal))
-
-    messages.success(request, f"Saved module permissions for group '{target_group.name}'.")
-    return _permissions_redirect(target_group.pk)
-
-
-@login_required
-@require_POST
-def group_create_view(request):
-    """Superuser-only endpoint to create a new Django Group role template."""
-    if not request.user.is_superuser:
-        raise PermissionDenied
-
-    form = GroupCreateForm(request.POST)
-    if not form.is_valid():
-        return render(
-            request,
-            "portal/permissions.html",
-            _build_permissions_context(
-                request,
-                group_form=form,
-                open_modal="create-group",
-            ),
-        )
-
-    new_group = Group.objects.create(name=form.cleaned_data["name"])
-    copy_from = form.cleaned_data.get("copy_from")
-    if copy_from is not None:
-        new_group.permissions.set(copy_from.permissions.all())
-
-    messages.success(request, f"Created group '{new_group.name}'.")
-    return _permissions_redirect(new_group.pk)
-
-
 @login_required
 @require_POST
 @permission_required("portal.add_country", raise_exception=True)
@@ -1918,158 +1476,6 @@ def country_create_view(request):
     )
     messages.success(request, f"Created country {country.name} ({country.code}).")
     return _entities_redirect(request.POST.get("entity", "all"))
-
-
-PERMISSION_MATRIX_MODULES = [
-    ("Legal Entities", "view_legalentity", "add_legalentity", "change_legalentity", "delete_legalentity", None),
-    ("Countries", "view_country", "add_country", "change_country", "delete_country", None),
-    ("Product Categories", "view_productcategory", "add_productcategory", "change_productcategory", "delete_productcategory", None),
-    ("Products", "view_product", "add_product", "change_product", "delete_product", None),
-    ("Packaging Variants", "view_productpackaging", "add_productpackaging", "change_productpackaging", "delete_productpackaging", None),
-    ("Document Types", "view_documenttype", "add_documenttype", "change_documenttype", "delete_documenttype", None),
-    ("Documents", "view_document", "add_document", "change_document", "delete_document", "publish_document"),
-    ("Batches", "view_batch", "add_batch", "change_batch", "delete_batch", None),
-    ("Batch Upload Queue", "view_batchuploadqueue", "add_batchuploadqueue", "change_batchuploadqueue", "delete_batchuploadqueue", None),
-    ("Users", "view_user", "add_user", "change_user", "delete_user", None),
-    ("LP Invitations & Approvals", None, "invite_user", None, None, "approve_user"),
-    ("Global Workspace Scope", "view_all_entities", None, None, None, None),
-    ("Activity Log", "view_activity_log", None, None, None, None),
-    ("Outgoing Email Config", "view_outgoingmailconfig", "add_outgoingmailconfig", "change_outgoingmailconfig", "delete_outgoingmailconfig", None),
-    ("Incoming Email Config", "view_incomingmailconfig", "add_incomingmailconfig", "change_incomingmailconfig", "delete_incomingmailconfig", None),
-]
-
-
-def _permissions_redirect(group_id=None):
-    if group_id:
-        return redirect(f"{reverse('permissions_matrix')}?{urlencode({'group': group_id})}")
-    return redirect("permissions_matrix")
-
-
-def _build_permissions_context(request, selected_group=None, group_form=None, open_modal=""):
-    """Build template context for the Permissions Matrix screen."""
-    ctx = _shell_context(request, "permissions")
-    groups = list(Group.objects.prefetch_related("permissions").order_by("name"))
-    if selected_group is None:
-        req_group_id = request.GET.get("group")
-        if req_group_id:
-            selected_group = next((g for g in groups if str(g.pk) == str(req_group_id)), None)
-        if selected_group is None and groups:
-            selected_group = groups[0]
-
-    perms_by_code = {
-        p.codename: p
-        for p in Permission.objects.filter(content_type__app_label="portal")
-    }
-    selected_perm_ids = (
-        set(selected_group.permissions.values_list("pk", flat=True))
-        if selected_group
-        else set()
-    )
-
-    matrix_rows = []
-    for label, read_c, create_c, edit_c, delete_c, publish_c in PERMISSION_MATRIX_MODULES:
-        def _cell(codename):
-            perm = perms_by_code.get(codename) if codename else None
-            return {
-                "perm": perm,
-                "checked": perm.pk in selected_perm_ids if perm else False,
-            }
-
-        matrix_rows.append(
-            {
-                "label": label,
-                "read": _cell(read_c),
-                "create": _cell(create_c),
-                "edit": _cell(edit_c),
-                "delete": _cell(delete_c),
-                "publish": _cell(publish_c),
-            }
-        )
-
-    ctx.update(
-        {
-            "groups_list": groups,
-            "selected_group": selected_group,
-            "matrix_rows": matrix_rows,
-            "group_form": group_form or GroupCreateForm(),
-            "open_modal": open_modal,
-            "can_manage_groups": request.user.is_superuser,
-        }
-    )
-    return ctx
-
-
-@login_required
-def permissions_matrix_view(request):
-    """Render the module-level Permissions Matrix across Django Groups."""
-    if not (request.user.is_superuser or request.user.has_perm("auth.view_group")):
-        raise PermissionDenied
-    return render(
-        request,
-        "portal/permissions.html",
-        _build_permissions_context(request),
-    )
-
-
-@login_required
-@require_POST
-def permissions_matrix_save_view(request, group_id):
-    """Superuser-only endpoint to map module permissions onto a Django Group."""
-    if not request.user.is_superuser:
-        raise PermissionDenied
-
-    target_group = get_object_or_404(Group, pk=group_id)
-    selected_perm_ids = request.POST.getlist("permissions")
-    allowed_perms = list(
-        Permission.objects.filter(
-            content_type__app_label="portal",
-            pk__in=selected_perm_ids,
-        )
-    )
-    target_group.permissions.set(allowed_perms)
-
-    if request.POST.get("sync_members") == "1":
-        portal_perm_ids = set(
-            Permission.objects.filter(content_type__app_label="portal").values_list(
-                "pk", flat=True
-            )
-        )
-        for member in target_group.user_set.filter(is_superuser=False):
-            non_portal = member.user_permissions.exclude(pk__in=portal_perm_ids)
-            member.user_permissions.set(allowed_perms + list(non_portal))
-
-    messages.success(request, f"Saved module permissions for group '{target_group.name}'.")
-    return _permissions_redirect(target_group.pk)
-
-
-@login_required
-@require_POST
-def group_create_view(request):
-    """Superuser-only endpoint to create a new Django Group role template."""
-    if not request.user.is_superuser:
-        raise PermissionDenied
-
-    form = GroupCreateForm(request.POST)
-    if not form.is_valid():
-        return render(
-            request,
-            "portal/permissions.html",
-            _build_permissions_context(
-                request,
-                group_form=form,
-                open_modal="create-group",
-            ),
-        )
-
-    new_group = Group.objects.create(name=form.cleaned_data["name"])
-    copy_from = form.cleaned_data.get("copy_from")
-    if copy_from is not None:
-        new_group.permissions.set(copy_from.permissions.all())
-
-    messages.success(request, f"Created group '{new_group.name}'.")
-    return _permissions_redirect(new_group.pk)
-
-
 @login_required
 @require_POST
 @permission_required("portal.change_country", raise_exception=True)
@@ -2096,158 +1502,6 @@ def country_edit_view(request, country_code):
     country.save()
     messages.success(request, f"Updated country {country.name} ({country.code}).")
     return _entities_redirect(request.POST.get("entity", "all"))
-
-
-PERMISSION_MATRIX_MODULES = [
-    ("Legal Entities", "view_legalentity", "add_legalentity", "change_legalentity", "delete_legalentity", None),
-    ("Countries", "view_country", "add_country", "change_country", "delete_country", None),
-    ("Product Categories", "view_productcategory", "add_productcategory", "change_productcategory", "delete_productcategory", None),
-    ("Products", "view_product", "add_product", "change_product", "delete_product", None),
-    ("Packaging Variants", "view_productpackaging", "add_productpackaging", "change_productpackaging", "delete_productpackaging", None),
-    ("Document Types", "view_documenttype", "add_documenttype", "change_documenttype", "delete_documenttype", None),
-    ("Documents", "view_document", "add_document", "change_document", "delete_document", "publish_document"),
-    ("Batches", "view_batch", "add_batch", "change_batch", "delete_batch", None),
-    ("Batch Upload Queue", "view_batchuploadqueue", "add_batchuploadqueue", "change_batchuploadqueue", "delete_batchuploadqueue", None),
-    ("Users", "view_user", "add_user", "change_user", "delete_user", None),
-    ("LP Invitations & Approvals", None, "invite_user", None, None, "approve_user"),
-    ("Global Workspace Scope", "view_all_entities", None, None, None, None),
-    ("Activity Log", "view_activity_log", None, None, None, None),
-    ("Outgoing Email Config", "view_outgoingmailconfig", "add_outgoingmailconfig", "change_outgoingmailconfig", "delete_outgoingmailconfig", None),
-    ("Incoming Email Config", "view_incomingmailconfig", "add_incomingmailconfig", "change_incomingmailconfig", "delete_incomingmailconfig", None),
-]
-
-
-def _permissions_redirect(group_id=None):
-    if group_id:
-        return redirect(f"{reverse('permissions_matrix')}?{urlencode({'group': group_id})}")
-    return redirect("permissions_matrix")
-
-
-def _build_permissions_context(request, selected_group=None, group_form=None, open_modal=""):
-    """Build template context for the Permissions Matrix screen."""
-    ctx = _shell_context(request, "permissions")
-    groups = list(Group.objects.prefetch_related("permissions").order_by("name"))
-    if selected_group is None:
-        req_group_id = request.GET.get("group")
-        if req_group_id:
-            selected_group = next((g for g in groups if str(g.pk) == str(req_group_id)), None)
-        if selected_group is None and groups:
-            selected_group = groups[0]
-
-    perms_by_code = {
-        p.codename: p
-        for p in Permission.objects.filter(content_type__app_label="portal")
-    }
-    selected_perm_ids = (
-        set(selected_group.permissions.values_list("pk", flat=True))
-        if selected_group
-        else set()
-    )
-
-    matrix_rows = []
-    for label, read_c, create_c, edit_c, delete_c, publish_c in PERMISSION_MATRIX_MODULES:
-        def _cell(codename):
-            perm = perms_by_code.get(codename) if codename else None
-            return {
-                "perm": perm,
-                "checked": perm.pk in selected_perm_ids if perm else False,
-            }
-
-        matrix_rows.append(
-            {
-                "label": label,
-                "read": _cell(read_c),
-                "create": _cell(create_c),
-                "edit": _cell(edit_c),
-                "delete": _cell(delete_c),
-                "publish": _cell(publish_c),
-            }
-        )
-
-    ctx.update(
-        {
-            "groups_list": groups,
-            "selected_group": selected_group,
-            "matrix_rows": matrix_rows,
-            "group_form": group_form or GroupCreateForm(),
-            "open_modal": open_modal,
-            "can_manage_groups": request.user.is_superuser,
-        }
-    )
-    return ctx
-
-
-@login_required
-def permissions_matrix_view(request):
-    """Render the module-level Permissions Matrix across Django Groups."""
-    if not (request.user.is_superuser or request.user.has_perm("auth.view_group")):
-        raise PermissionDenied
-    return render(
-        request,
-        "portal/permissions.html",
-        _build_permissions_context(request),
-    )
-
-
-@login_required
-@require_POST
-def permissions_matrix_save_view(request, group_id):
-    """Superuser-only endpoint to map module permissions onto a Django Group."""
-    if not request.user.is_superuser:
-        raise PermissionDenied
-
-    target_group = get_object_or_404(Group, pk=group_id)
-    selected_perm_ids = request.POST.getlist("permissions")
-    allowed_perms = list(
-        Permission.objects.filter(
-            content_type__app_label="portal",
-            pk__in=selected_perm_ids,
-        )
-    )
-    target_group.permissions.set(allowed_perms)
-
-    if request.POST.get("sync_members") == "1":
-        portal_perm_ids = set(
-            Permission.objects.filter(content_type__app_label="portal").values_list(
-                "pk", flat=True
-            )
-        )
-        for member in target_group.user_set.filter(is_superuser=False):
-            non_portal = member.user_permissions.exclude(pk__in=portal_perm_ids)
-            member.user_permissions.set(allowed_perms + list(non_portal))
-
-    messages.success(request, f"Saved module permissions for group '{target_group.name}'.")
-    return _permissions_redirect(target_group.pk)
-
-
-@login_required
-@require_POST
-def group_create_view(request):
-    """Superuser-only endpoint to create a new Django Group role template."""
-    if not request.user.is_superuser:
-        raise PermissionDenied
-
-    form = GroupCreateForm(request.POST)
-    if not form.is_valid():
-        return render(
-            request,
-            "portal/permissions.html",
-            _build_permissions_context(
-                request,
-                group_form=form,
-                open_modal="create-group",
-            ),
-        )
-
-    new_group = Group.objects.create(name=form.cleaned_data["name"])
-    copy_from = form.cleaned_data.get("copy_from")
-    if copy_from is not None:
-        new_group.permissions.set(copy_from.permissions.all())
-
-    messages.success(request, f"Created group '{new_group.name}'.")
-    return _permissions_redirect(new_group.pk)
-
-
 @login_required
 @require_POST
 @permission_required("portal.delete_country", raise_exception=True)
@@ -2280,6 +1534,7 @@ PERMISSION_MATRIX_MODULES = [
     ("Batches", "view_batch", "add_batch", "change_batch", "delete_batch", None),
     ("Batch Upload Queue", "view_batchuploadqueue", "add_batchuploadqueue", "change_batchuploadqueue", "delete_batchuploadqueue", None),
     ("Users", "view_user", "add_user", "change_user", "delete_user", None),
+    ("Permissions Matrix (Groups)", "view_group", None, "change_group", None, None),
     ("LP Invitations & Approvals", None, "invite_user", None, None, "approve_user"),
     ("Global Workspace Scope", "view_all_entities", None, None, None, None),
     ("Activity Log", "view_activity_log", None, None, None, None),
@@ -2305,14 +1560,19 @@ def _build_permissions_context(request, selected_group=None, group_form=None, op
         if selected_group is None and groups:
             selected_group = groups[0]
 
+    assignable_perms = _assignable_permissions_queryset(request.user)
+    assignable_perm_ids = set(assignable_perms.values_list("pk", flat=True))
     perms_by_code = {
         p.codename: p
-        for p in Permission.objects.filter(content_type__app_label="portal")
+        for p in Permission.objects.filter(_MANAGED_PERM_FILTER)
     }
     selected_perm_ids = (
         set(selected_group.permissions.values_list("pk", flat=True))
         if selected_group
         else set()
+    )
+    can_edit_permissions = request.user.is_superuser or request.user.has_perm(
+        "auth.change_group"
     )
 
     matrix_rows = []
@@ -2322,6 +1582,9 @@ def _build_permissions_context(request, selected_group=None, group_form=None, op
             return {
                 "perm": perm,
                 "checked": perm.pk in selected_perm_ids if perm else False,
+                "editable": can_edit_permissions and (
+                    request.user.is_superuser or (perm is not None and perm.pk in assignable_perm_ids)
+                ),
             }
 
         matrix_rows.append(
@@ -2342,7 +1605,8 @@ def _build_permissions_context(request, selected_group=None, group_form=None, op
             "matrix_rows": matrix_rows,
             "group_form": group_form or GroupCreateForm(),
             "open_modal": open_modal,
-            "can_manage_groups": request.user.is_superuser,
+            "can_create_groups": request.user.is_superuser,
+            "can_edit_permissions": can_edit_permissions,
         }
     )
     return ctx
@@ -2351,7 +1615,11 @@ def _build_permissions_context(request, selected_group=None, group_form=None, op
 @login_required
 def permissions_matrix_view(request):
     """Render the module-level Permissions Matrix across Django Groups."""
-    if not (request.user.is_superuser or request.user.has_perm("auth.view_group")):
+    if not (
+        request.user.is_superuser
+        or request.user.has_perm("auth.view_group")
+        or request.user.has_perm("auth.change_group")
+    ):
         raise PermissionDenied
     return render(
         request,
@@ -2363,29 +1631,28 @@ def permissions_matrix_view(request):
 @login_required
 @require_POST
 def permissions_matrix_save_view(request, group_id):
-    """Superuser-only endpoint to map module permissions onto a Django Group."""
-    if not request.user.is_superuser:
+    """Map module permissions onto a Django Group (superuser or Global Admin with change_group)."""
+    if not (request.user.is_superuser or request.user.has_perm("auth.change_group")):
         raise PermissionDenied
 
     target_group = get_object_or_404(Group, pk=group_id)
+    assignable_perms = _assignable_permissions_queryset(request.user)
+    assignable_perm_ids = set(assignable_perms.values_list("pk", flat=True))
     selected_perm_ids = request.POST.getlist("permissions")
-    allowed_perms = list(
-        Permission.objects.filter(
-            content_type__app_label="portal",
-            pk__in=selected_perm_ids,
-        )
-    )
-    target_group.permissions.set(allowed_perms)
+    allowed_perms = list(assignable_perms.filter(pk__in=selected_perm_ids))
+
+    if request.user.is_superuser:
+        target_group.permissions.set(allowed_perms)
+    else:
+        non_manageable = target_group.permissions.exclude(pk__in=assignable_perm_ids)
+        target_group.permissions.set(allowed_perms + list(non_manageable))
 
     if request.POST.get("sync_members") == "1":
-        portal_perm_ids = set(
-            Permission.objects.filter(content_type__app_label="portal").values_list(
-                "pk", flat=True
-            )
-        )
         for member in target_group.user_set.filter(is_superuser=False):
-            non_portal = member.user_permissions.exclude(pk__in=portal_perm_ids)
-            member.user_permissions.set(allowed_perms + list(non_portal))
+            non_manageable_member = member.user_permissions.exclude(
+                pk__in=assignable_perm_ids
+            )
+            member.user_permissions.set(allowed_perms + list(non_manageable_member))
 
     messages.success(request, f"Saved module permissions for group '{target_group.name}'.")
     return _permissions_redirect(target_group.pk)

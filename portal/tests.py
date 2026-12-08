@@ -2,8 +2,9 @@ import io
 import tempfile
 import zipfile
 
-from django.contrib.auth.models import Permission
+from django.contrib.auth.models import Group, Permission
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils.encoding import force_bytes
@@ -273,6 +274,17 @@ class CustomerPortalViewsTests(TestCase):
             is_active=True,
         )
         self.customer.countries.set([self.country_ca])
+        customer_perms = Permission.objects.filter(
+            content_type__app_label="portal",
+            codename__in=[
+                "view_product",
+                "view_document",
+                "view_batch",
+                "view_productcategory",
+                "view_productpackaging",
+            ],
+        )
+        self.customer.user_permissions.add(*customer_perms)
         self.client.force_login(self.customer)
 
     def test_customer_dashboard_shows_overview_and_counts(self):
@@ -525,3 +537,177 @@ class EntitiesAndCountriesTests(TestCase):
         )
         self.assertEqual(del_entity.status_code, 200)
         self.assertFalse(LegalEntity.objects.filter(pk=self.entity.pk).exists())
+
+
+class SeedPortalAndPermissionsTests(TestCase):
+    """Tests for seed_portal, approval default permissions, and superuser-only Permissions Matrix."""
+
+    def setUp(self):
+        self.superuser = User.objects.create_superuser(
+            email="superadmin@canna.com",
+            password="SuperPassword123!",
+        )
+
+    def test_seed_portal_is_idempotent(self):
+        call_command("seed_portal")
+        call_command("seed_portal")
+
+        self.assertEqual(
+            set(Group.objects.values_list("name", flat=True)),
+            {"Global Admin", "DM Role", "BU User", "Supplier", "Customer (LP User)"},
+        )
+        self.assertEqual(
+            set(DocumentType.objects.values_list("code", flat=True)),
+            {"SDS", "TDS", "DOC", "REG_CERT", "QCC"},
+        )
+        self.assertEqual(LegalEntity.objects.count(), 5)
+        self.assertEqual(Country.objects.count(), 6)
+
+    def test_approve_user_grants_customer_permissions_independent_of_group_name(self):
+        call_command("seed_portal")
+        ca = Country.objects.get(code="CA")
+        pending = User.objects.create_user(
+            email="pending_lp@canna.com",
+            password="Password123!",
+            status=User.Status.PENDING_APPROVAL,
+            is_active=True,
+        )
+        pending.countries.set([ca])
+
+        # Rename the seeded Customer group to prove access doesn't depend on group names
+        grp = Group.objects.get(name="Customer (LP User)")
+        grp.name = "Renamed Buyers"
+        grp.save()
+        pending.groups.add(grp)
+
+        self.client.force_login(self.superuser)
+        resp = self.client.post(reverse("user_approve", args=[pending.pk]))
+        self.assertRedirects(resp, f"{reverse('users')}?status=pending_approval")
+
+        pending = User.objects.get(pk=pending.pk)
+        self.assertEqual(pending.status, User.Status.ACTIVE)
+        self.assertTrue(pending.has_perm("portal.view_product"))
+        self.assertTrue(pending.has_perm("portal.view_document"))
+        self.assertTrue(pending.has_perm("portal.view_batch"))
+
+        self.client.force_login(pending)
+        self.assertEqual(self.client.get(reverse("products")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("documents")).status_code, 200)
+        self.assertEqual(self.client.get(reverse("batches")).status_code, 200)
+
+    def test_only_superuser_can_create_groups_and_map_permissions(self):
+        call_command("seed_portal")
+        non_super = User.objects.create_user(
+            email="manager@canna.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        view_group_perm = Permission.objects.get(
+            content_type__app_label="auth", codename="view_group"
+        )
+        non_super.user_permissions.add(view_group_perm)
+
+        # Non-superuser with view_group can view matrix read-only, but cannot create/save
+        self.client.force_login(non_super)
+        view_resp = self.client.get(reverse("permissions_matrix"))
+        self.assertEqual(view_resp.status_code, 200)
+        self.assertNotContains(view_resp, "+ Create Group")
+
+        self.assertEqual(
+            self.client.post(reverse("group_create"), {"name": "Unauthorized Group"}).status_code,
+            403,
+        )
+        customer_grp = Group.objects.get(name="Customer (LP User)")
+        self.assertEqual(
+            self.client.post(
+                reverse("permissions_matrix_save", args=[customer_grp.pk]),
+                {"permissions": []},
+            ).status_code,
+            403,
+        )
+
+        # Superuser can create a new group and map module permissions + sync members
+        self.client.force_login(self.superuser)
+        create_resp = self.client.post(
+            reverse("group_create"),
+            {"name": "Regional Auditor", "copy_from": str(customer_grp.pk)},
+        )
+        auditor_grp = Group.objects.get(name="Regional Auditor")
+        self.assertRedirects(
+            create_resp,
+            f"{reverse('permissions_matrix')}?group={auditor_grp.pk}",
+        )
+        self.assertEqual(auditor_grp.permissions.count(), customer_grp.permissions.count())
+
+        member = User.objects.create_user(
+            email="auditor@canna.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        member.groups.add(auditor_grp)
+
+        perm_activity = Permission.objects.get(
+            content_type__app_label="portal", codename="view_activity_log"
+        )
+        save_resp = self.client.post(
+            reverse("permissions_matrix_save", args=[auditor_grp.pk]),
+            {"permissions": [str(perm_activity.pk)], "sync_members": "1"},
+        )
+        self.assertRedirects(
+            save_resp,
+            f"{reverse('permissions_matrix')}?group={auditor_grp.pk}",
+        )
+        self.assertEqual(
+            list(auditor_grp.permissions.values_list("codename", flat=True)),
+            ["view_activity_log"],
+        )
+        member = User.objects.get(pk=member.pk)
+        self.assertTrue(member.has_perm("portal.view_activity_log"))
+        self.assertFalse(member.has_perm("portal.view_product"))
+
+    def test_global_admin_can_view_and_edit_permissions_but_cannot_create_groups(self):
+        call_command("seed_portal")
+        global_admin_grp = Group.objects.get(name="Global Admin")
+        global_admin = User.objects.create_user(
+            email="global_admin@canna.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+            is_superuser=False,
+        )
+        global_admin.groups.add(global_admin_grp)
+        global_admin.user_permissions.set(global_admin_grp.permissions.all())
+
+        self.client.force_login(global_admin)
+
+        # Global Admin sees Permissions page and Save Permissions, but NOT + Create Group
+        resp = self.client.get(reverse("permissions_matrix"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Save Permissions")
+        self.assertNotContains(resp, "+ Create Group")
+
+        # Global Admin cannot create a new group
+        self.assertEqual(
+            self.client.post(reverse("group_create"), {"name": "Blocked Group"}).status_code,
+            403,
+        )
+
+        # Global Admin can edit permissions on an existing group
+        supplier_grp = Group.objects.get(name="Supplier")
+        perm_view_prod = Permission.objects.get(
+            content_type__app_label="portal", codename="view_product"
+        )
+        save_resp = self.client.post(
+            reverse("permissions_matrix_save", args=[supplier_grp.pk]),
+            {"permissions": [str(perm_view_prod.pk)]},
+        )
+        self.assertRedirects(
+            save_resp,
+            f"{reverse('permissions_matrix')}?group={supplier_grp.pk}",
+        )
+        self.assertEqual(
+            list(supplier_grp.permissions.values_list("codename", flat=True)),
+            ["view_product"],
+        )

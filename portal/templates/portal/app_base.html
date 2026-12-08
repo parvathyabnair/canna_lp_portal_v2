@@ -158,7 +158,7 @@
         </a>
         {% endif %}
 
-        {% if request.user.is_superuser or perms.auth.view_group %}
+        {% if request.user.is_superuser or perms.auth.view_group or perms.auth.change_group %}
         <a href="{% url 'permissions_matrix' %}" {% if active_section == "permissions" %}aria-current="page"{% endif %}
           class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'permissions' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
           <svg
@@ -254,7 +254,7 @@
                 &amp; Approvals</a>
             </li>
             {% endif %}
-            {% if request.user.is_superuser or perms.auth.view_group %}
+            {% if request.user.is_superuser or perms.auth.view_group or perms.auth.change_group %}
             <li>
               <a href="{% url 'permissions_matrix' %}" {% if active_section == 'permissions' %}aria-current="page"{% endif %}
                 class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'permissions' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Permissions</a>

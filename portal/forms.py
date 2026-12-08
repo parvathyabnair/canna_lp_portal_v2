@@ -428,37 +428,6 @@ class LegalEntityForm(forms.Form):
         return self.cleaned_data["name"].strip()
 
 
-class GroupCreateForm(forms.Form):
-    """Superuser-only form to create a new Django Group role template."""
-
-    name = forms.CharField(
-        label=_("Group Name"),
-        max_length=150,
-        required=True,
-        widget=forms.TextInput(attrs={"placeholder": "e.g., Regional Auditor"}),
-    )
-    copy_from = forms.ModelChoiceField(
-        label=_("Copy initial permissions from (optional)"),
-        queryset=Group.objects.order_by("name"),
-        required=False,
-        empty_label=_("— Start with empty permissions —"),
-    )
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        _apply_input_classes(self, extra_classes={"copy_from": "bg-white"})
-
-    def clean_name(self):
-        name = self.cleaned_data["name"].strip()
-        if Group.objects.filter(name__iexact=name).exists():
-            raise forms.ValidationError(
-                _("A group named '%(name)s' already exists."),
-                params={"name": name},
-            )
-        return name
-
-
-
 class CountryForm(forms.Form):
     """Create or update an operating Country and its governing LegalEntity."""
 

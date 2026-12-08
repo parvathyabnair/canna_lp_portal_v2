@@ -139,12 +139,18 @@ class Command(BaseCommand):
             p.codename: p
             for p in Permission.objects.filter(content_type__app_label="portal")
         }
-        all_portal_perms = list(portal_perms.values())
+        group_admin_perms = list(
+            Permission.objects.filter(
+                content_type__app_label="auth",
+                codename__in=("view_group", "change_group"),
+            )
+        )
+        all_global_admin_perms = list(portal_perms.values()) + group_admin_perms
 
         for role_name, spec in ROLE_PERMISSION_MAP.items():
             group, created = Group.objects.get_or_create(name=role_name)
             if spec == "__all__":
-                group.permissions.set(all_portal_perms)
+                group.permissions.set(all_global_admin_perms)
             else:
                 group.permissions.set(
                     [portal_perms[code] for code in spec if code in portal_perms]
