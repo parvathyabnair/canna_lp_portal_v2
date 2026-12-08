@@ -6,8 +6,68 @@ urlpatterns = [
     path("", views.dashboard_view, name="home"),
     path("dashboard/", views.dashboard_view, name="dashboard"),
     path("products/", views.products_view, name="products"),
+    path("products/create/", views.product_create_view, name="product_create"),
+    path("products/categories/", views.product_categories_view, name="product_categories"),
+    path(
+        "products/categories/create/",
+        views.product_category_create_view,
+        name="product_category_create",
+    ),
+    path(
+        "products/categories/<uuid:category_id>/edit/",
+        views.product_category_edit_view,
+        name="product_category_edit",
+    ),
+    path(
+        "products/categories/<uuid:category_id>/delete/",
+        views.product_category_delete_view,
+        name="product_category_delete",
+    ),
+    path("products/packaging/", views.product_packaging_view, name="product_packaging"),
+    path(
+        "products/packaging/create/",
+        views.product_packaging_create_view,
+        name="product_packaging_create",
+    ),
+    path(
+        "products/packaging/<uuid:packaging_id>/edit/",
+        views.product_packaging_edit_view,
+        name="product_packaging_edit",
+    ),
+    path(
+        "products/packaging/<uuid:packaging_id>/delete/",
+        views.product_packaging_delete_view,
+        name="product_packaging_delete",
+    ),
     path("products/<uuid:product_id>/", views.product_detail_view, name="product_detail"),
+    path("products/<uuid:product_id>/edit/", views.product_edit_view, name="product_edit"),
+    path(
+        "products/<uuid:product_id>/toggle-active/",
+        views.product_toggle_active_view,
+        name="product_toggle_active",
+    ),
+    path(
+        "products/<uuid:product_id>/delete/",
+        views.product_delete_view,
+        name="product_delete",
+    ),
     path("documents/", views.documents_view, name="documents"),
+    path("documents/types/", views.document_types_view, name="document_types"),
+    path(
+        "documents/types/create/",
+        views.document_type_create_view,
+        name="document_type_create",
+    ),
+    path(
+        "documents/types/<uuid:doc_type_id>/edit/",
+        views.document_type_edit_view,
+        name="document_type_edit",
+    ),
+    path(
+        "documents/types/<uuid:doc_type_id>/delete/",
+        views.document_type_delete_view,
+        name="document_type_delete",
+    ),
     path(
         "documents/<uuid:doc_id>/preview/",
         views.document_file_view,

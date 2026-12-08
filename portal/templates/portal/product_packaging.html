@@ -1,0 +1,341 @@
+{% extends "portal/app_base.html" %}
+
+{% block title %}Packaging Variants — CANNA LP Portal{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Products</h1>
+      <p class="text-sm text-slate-500 mt-1">
+        Manage product formulations, categories, legal entity availability, and packaging variants.
+      </p>
+    </div>
+
+    {% if perms.portal.add_productpackaging %}
+    <button type="button" data-open-dialog="create-master-dialog"
+      class="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0f766e] hover:bg-[#0d5e57] text-sm font-semibold text-white shrink-0 cursor-pointer">
+      + Add Packaging Variant
+    </button>
+    {% endif %}
+  </div>
+
+  <!-- Products Module Sub-Tabs -->
+  <nav aria-label="Products sections" class="border-b border-slate-200 flex items-center gap-1 overflow-x-auto">
+    {% if can_view_products %}
+    <a href="{% url 'products' %}{% if selected_entity_id != 'all' %}?entity={{ selected_entity_id|urlencode }}{% endif %}"
+      class="px-4 py-3 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-900 whitespace-nowrap">
+      Products
+    </a>
+    {% endif %}
+    <a href="{% url 'product_packaging' %}{% if selected_entity_id != 'all' %}?entity={{ selected_entity_id|urlencode }}{% endif %}"
+      aria-current="page"
+      class="px-4 py-3 text-sm font-semibold border-b-2 border-[#0f766e] text-[#0f766e] whitespace-nowrap">
+      Packaging (Variants)
+    </a>
+    {% if perms.portal.view_productcategory or perms.portal.add_productcategory or perms.portal.change_productcategory %}
+    <a href="{% url 'product_categories' %}{% if selected_entity_id != 'all' %}?entity={{ selected_entity_id|urlencode }}{% endif %}"
+      class="px-4 py-3 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-900 whitespace-nowrap">
+      Categories
+    </a>
+    {% endif %}
+  </nav>
+
+  <!-- Packaging Variants Table -->
+  <section class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+    <div class="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div>
+        <h2 class="text-base font-semibold text-slate-900">Product Packaging (Variant) Master</h2>
+        <p class="text-xs text-slate-500 mt-0.5">Standardized container sizes linked to products and Declarations of Conformity.</p>
+      </div>
+      {% if search_query %}
+      <a href="{% url 'product_packaging' %}" class="text-xs font-medium text-[#0f766e] hover:underline">
+        Clear filter "{{ search_query }}"
+      </a>
+      {% endif %}
+    </div>
+
+    {% if not items_list %}
+    <div class="px-6 py-12 text-center text-sm text-slate-500">
+      No packaging variants configured in your scope yet.
+    </div>
+    {% else %}
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead>
+          <tr class="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
+            <th scope="col" class="py-3 px-6">Code</th>
+            <th scope="col" class="py-3 px-4">Packaging Name</th>
+            <th scope="col" class="py-3 px-4">Legal Entities</th>
+            <th scope="col" class="py-3 px-4">Description</th>
+            {% if perms.portal.change_productpackaging or perms.portal.delete_productpackaging %}
+            <th scope="col" class="py-3 px-6 text-right">Actions</th>
+            {% endif %}
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100 text-sm">
+          {% for item in items_list %}
+          <tr class="hover:bg-slate-50/80 transition-colors">
+            <td class="py-3.5 px-6 whitespace-nowrap">
+              <span class="inline-flex items-center px-2 py-0.5 rounded bg-teal-50 text-[#0f766e] font-mono text-xs font-semibold">
+                {{ item.code }}
+              </span>
+            </td>
+            <td class="py-3.5 px-4 font-semibold text-slate-900">{{ item.name }}</td>
+            <td class="py-3.5 px-4 text-xs text-slate-600">
+              {% for le in item.legal_entities.all %}{{ le.code }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}
+            </td>
+            <td class="py-3.5 px-4 text-xs text-slate-500 max-w-xs truncate">{{ item.description|default:"—" }}</td>
+            {% if perms.portal.change_productpackaging or perms.portal.delete_productpackaging %}
+            <td class="py-3.5 px-6 text-right whitespace-nowrap space-x-3 text-xs font-semibold">
+              {% if perms.portal.change_productpackaging %}
+              <button type="button" data-edit-master
+                data-action="{% url 'product_packaging_edit' item.pk %}"
+                data-code="{{ item.code }}"
+                data-name="{{ item.name }}"
+                data-description="{{ item.description }}"
+                data-entities="{% for le in item.legal_entities.all %}{{ le.pk }}{% if not forloop.last %},{% endif %}{% endfor %}"
+                class="text-slate-700 hover:text-slate-950 hover:underline cursor-pointer">
+                Edit
+              </button>
+              {% endif %}
+              {% if perms.portal.delete_productpackaging %}
+              <button type="button" data-delete-master
+                data-action="{% url 'product_packaging_delete' item.pk %}"
+                data-label="packaging variant {{ item.name }} ({{ item.code }})"
+                class="text-red-600 hover:text-red-800 hover:underline cursor-pointer">
+                Delete
+              </button>
+              {% endif %}
+            </td>
+            {% endif %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </section>
+</div>
+
+<!-- Create Packaging Variant Dialog -->
+{% if perms.portal.add_productpackaging %}
+<dialog id="create-master-dialog" class="m-auto w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-0 shadow-xl">
+  <form method="post" action="{% url 'product_packaging_create' %}" class="p-6 space-y-4">
+    {% csrf_token %}
+    <input type="hidden" name="entity" value="{{ selected_entity_id }}">
+    <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+      <h2 class="text-base font-bold text-slate-900">Add Packaging Variant</h2>
+      <button type="button" data-close-dialog="create-master-dialog"
+        class="text-slate-400 hover:text-slate-700 text-lg leading-none px-1 cursor-pointer" aria-label="Close">&times;</button>
+    </div>
+
+    <div>
+      <label for="id_create_code" class="block text-xs font-semibold text-slate-700 mb-1">
+        Variant Code <span class="text-red-600">*</span>
+      </label>
+      <input id="id_create_code" name="code" type="text" required maxlength="50"
+        value="{% if open_modal == 'create' %}{{ master_form.code.value|default:'' }}{% endif %}"
+        placeholder="e.g., 20L"
+        class="w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 uppercase focus:border-[#0f766e] focus:outline-none">
+      {% if open_modal == "create" and master_form.code.errors %}
+      <p class="mt-1 text-xs text-red-600">{{ master_form.code.errors|join:", " }}</p>
+      {% endif %}
+    </div>
+
+    <div>
+      <label for="id_create_name" class="block text-xs font-semibold text-slate-700 mb-1">
+        Variant Name <span class="text-red-600">*</span>
+      </label>
+      <input id="id_create_name" name="name" type="text" required maxlength="100"
+        value="{% if open_modal == 'create' %}{{ master_form.name.value|default:'' }}{% endif %}"
+        placeholder="e.g., 20 L Jerrycan"
+        class="w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0f766e] focus:outline-none">
+      {% if open_modal == "create" and master_form.name.errors %}
+      <p class="mt-1 text-xs text-red-600">{{ master_form.name.errors|join:", " }}</p>
+      {% endif %}
+    </div>
+
+    <div>
+      <label for="id_create_description" class="block text-xs font-semibold text-slate-700 mb-1">Description</label>
+      <textarea id="id_create_description" name="description" rows="3"
+        class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0f766e] focus:outline-none">{% if open_modal == 'create' %}{{ master_form.description.value|default:'' }}{% endif %}</textarea>
+    </div>
+
+    <fieldset>
+      <legend class="block text-xs font-semibold text-slate-700 mb-1.5">
+        Legal Entities <span class="text-red-600">*</span>
+      </legend>
+      <div class="p-3 bg-slate-50 rounded-lg border border-slate-200 max-h-40 overflow-y-auto space-y-2">
+        {% for le in assignable_entities %}
+        <label class="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+          <input type="checkbox" name="legal_entities" value="{{ le.pk }}"
+            {% if open_modal == 'create' and le.pk|stringformat:"s" in master_form.legal_entities.value %}checked{% endif %}
+            class="h-4 w-4 rounded border-slate-300">
+          <span>{{ le.name }} ({{ le.code }})</span>
+        </label>
+        {% endfor %}
+      </div>
+      {% if open_modal == "create" and master_form.legal_entities.errors %}
+      <p class="mt-1 text-xs text-red-600">{{ master_form.legal_entities.errors|join:", " }}</p>
+      {% endif %}
+    </fieldset>
+
+    <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+      <button type="button" data-close-dialog="create-master-dialog"
+        class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer">
+        Cancel
+      </button>
+      <button type="submit"
+        class="px-4 py-2 text-xs font-semibold text-white bg-[#0f766e] hover:bg-[#0d5e57] rounded-lg cursor-pointer">
+        Save Variant
+      </button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+
+<!-- Edit Packaging Variant Dialog -->
+{% if perms.portal.change_productpackaging %}
+<dialog id="edit-master-dialog" class="m-auto w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-0 shadow-xl">
+  <form id="edit-master-form" method="post" action="{{ edit_action }}" class="p-6 space-y-4">
+    {% csrf_token %}
+    <input type="hidden" name="entity" value="{{ selected_entity_id }}">
+    <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+      <h2 class="text-base font-bold text-slate-900">Edit Packaging Variant</h2>
+      <button type="button" data-close-dialog="edit-master-dialog"
+        class="text-slate-400 hover:text-slate-700 text-lg leading-none px-1 cursor-pointer" aria-label="Close">&times;</button>
+    </div>
+
+    <div>
+      <label for="id_edit_code" class="block text-xs font-semibold text-slate-700 mb-1">
+        Variant Code <span class="text-red-600">*</span>
+      </label>
+      <input id="id_edit_code" name="code" type="text" required maxlength="50"
+        value="{% if open_modal == 'edit' %}{{ master_form.code.value|default:'' }}{% endif %}"
+        class="w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 uppercase focus:border-[#0f766e] focus:outline-none">
+      {% if open_modal == "edit" and master_form.code.errors %}
+      <p class="mt-1 text-xs text-red-600">{{ master_form.code.errors|join:", " }}</p>
+      {% endif %}
+    </div>
+
+    <div>
+      <label for="id_edit_name" class="block text-xs font-semibold text-slate-700 mb-1">
+        Variant Name <span class="text-red-600">*</span>
+      </label>
+      <input id="id_edit_name" name="name" type="text" required maxlength="100"
+        value="{% if open_modal == 'edit' %}{{ master_form.name.value|default:'' }}{% endif %}"
+        class="w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0f766e] focus:outline-none">
+      {% if open_modal == "edit" and master_form.name.errors %}
+      <p class="mt-1 text-xs text-red-600">{{ master_form.name.errors|join:", " }}</p>
+      {% endif %}
+    </div>
+
+    <div>
+      <label for="id_edit_description" class="block text-xs font-semibold text-slate-700 mb-1">Description</label>
+      <textarea id="id_edit_description" name="description" rows="3"
+        class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0f766e] focus:outline-none">{% if open_modal == 'edit' %}{{ master_form.description.value|default:'' }}{% endif %}</textarea>
+    </div>
+
+    <fieldset>
+      <legend class="block text-xs font-semibold text-slate-700 mb-1.5">
+        Legal Entities <span class="text-red-600">*</span>
+      </legend>
+      <div id="edit-master-entities" class="p-3 bg-slate-50 rounded-lg border border-slate-200 max-h-40 overflow-y-auto space-y-2">
+        {% for le in assignable_entities %}
+        <label class="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+          <input type="checkbox" name="legal_entities" value="{{ le.pk }}" class="h-4 w-4 rounded border-slate-300">
+          <span>{{ le.name }} ({{ le.code }})</span>
+        </label>
+        {% endfor %}
+      </div>
+      {% if open_modal == "edit" and master_form.legal_entities.errors %}
+      <p class="mt-1 text-xs text-red-600">{{ master_form.legal_entities.errors|join:", " }}</p>
+      {% endif %}
+    </fieldset>
+
+    <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+      <button type="button" data-close-dialog="edit-master-dialog"
+        class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer">
+        Cancel
+      </button>
+      <button type="submit"
+        class="px-4 py-2 text-xs font-semibold text-white bg-[#0f766e] hover:bg-[#0d5e57] rounded-lg cursor-pointer">
+        Update Variant
+      </button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+
+<!-- Delete Confirmation Dialog -->
+{% if perms.portal.delete_productpackaging %}
+<dialog id="delete-master-dialog" class="m-auto w-full max-w-md rounded-2xl border border-slate-200 bg-white p-0 shadow-xl">
+  <form id="delete-master-form" method="post" action="" class="p-6 space-y-4">
+    {% csrf_token %}
+    <input type="hidden" name="entity" value="{{ selected_entity_id }}">
+    <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+      <h2 class="text-base font-bold text-slate-900">Confirm Delete</h2>
+      <button type="button" data-close-dialog="delete-master-dialog"
+        class="text-slate-400 hover:text-slate-700 text-lg leading-none px-1 cursor-pointer" aria-label="Close">&times;</button>
+    </div>
+    <p class="text-sm text-slate-600">
+      Are you sure you want to delete <strong id="delete-master-label" class="text-slate-900"></strong>?
+    </p>
+    <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+      <button type="button" data-close-dialog="delete-master-dialog"
+        class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer">
+        Cancel
+      </button>
+      <button type="submit"
+        class="px-4 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg cursor-pointer">
+        Delete
+      </button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+
+<script>
+  document.querySelectorAll("[data-open-dialog]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.getElementById(btn.getAttribute("data-open-dialog"))?.showModal();
+    });
+  });
+
+  document.querySelectorAll("[data-close-dialog]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.getElementById(btn.getAttribute("data-close-dialog"))?.close();
+    });
+  });
+
+  document.querySelectorAll("[data-edit-master]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const form = document.getElementById("edit-master-form");
+      form.action = btn.getAttribute("data-action");
+      document.getElementById("id_edit_code").value = btn.getAttribute("data-code") || "";
+      document.getElementById("id_edit_name").value = btn.getAttribute("data-name") || "";
+      document.getElementById("id_edit_description").value = btn.getAttribute("data-description") || "";
+      const selected = new Set((btn.getAttribute("data-entities") || "").split(",").filter(Boolean));
+      document.querySelectorAll("#edit-master-entities input[type='checkbox']").forEach((cb) => {
+        cb.checked = selected.has(cb.value);
+      });
+      document.getElementById("edit-master-dialog")?.showModal();
+    });
+  });
+
+  document.querySelectorAll("[data-delete-master]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const form = document.getElementById("delete-master-form");
+      form.action = btn.getAttribute("data-action");
+      document.getElementById("delete-master-label").textContent = btn.getAttribute("data-label") || "";
+      document.getElementById("delete-master-dialog")?.showModal();
+    });
+  });
+
+  const reopenModal = "{{ open_modal }}";
+  if (reopenModal === "create") document.getElementById("create-master-dialog")?.showModal();
+  if (reopenModal === "edit") document.getElementById("edit-master-dialog")?.showModal();
+</script>
+{% endblock %}

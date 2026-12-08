@@ -1,0 +1,159 @@
+{% extends "portal/app_base.html" %}
+
+{% block title %}{% if is_edit %}Edit {{ product.name }}{% else %}Add Product{% endif %} — CANNA LP Portal{% endblock %}
+
+{% block content %}
+<div class="space-y-6 max-w-4xl">
+  <div>
+    <a href="{% if is_edit %}{% url 'product_detail' product.pk %}{% else %}{% url 'products' %}{% endif %}"
+      class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[#0f766e]">
+      <span aria-hidden="true">&larr;</span>
+      <span>{% if is_edit %}Back to Product{% else %}Back to Products{% endif %}</span>
+    </a>
+    <h1 class="mt-2 text-2xl font-bold text-slate-900 tracking-tight">
+      {% if is_edit %}Edit Product: {{ product.name }}{% else %}Add Product{% endif %}
+    </h1>
+    <p class="text-sm text-slate-500 mt-1">
+      Configure product formulation details, governing legal entities, packaging variants, and catalog visibility.
+    </p>
+  </div>
+
+  <form method="post" enctype="multipart/form-data" class="bg-white rounded-xl border border-slate-200 p-6 space-y-5">
+    {% csrf_token %}
+
+    {% if form.non_field_errors %}
+    <div role="alert" class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+      {{ form.non_field_errors|join:", " }}
+    </div>
+    {% endif %}
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div>
+        <label for="{{ form.name.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
+          {{ form.name.label }} <span class="text-red-600">*</span>
+        </label>
+        {{ form.name }}
+        {% if form.name.errors %}
+        <p id="id_name_error" class="mt-1 text-xs text-red-600">{{ form.name.errors|join:", " }}</p>
+        {% endif %}
+      </div>
+
+      <div>
+        <label for="{{ form.product_code.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
+          {{ form.product_code.label }} <span class="text-red-600">*</span>
+        </label>
+        {{ form.product_code }}
+        {% if form.product_code.errors %}
+        <p id="id_product_code_error" class="mt-1 text-xs text-red-600">{{ form.product_code.errors|join:", " }}</p>
+        {% endif %}
+      </div>
+
+      <div>
+        <label for="{{ form.category.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
+          {{ form.category.label }} <span class="text-red-600">*</span>
+        </label>
+        {{ form.category }}
+        {% if form.category.errors %}
+        <p id="id_category_error" class="mt-1 text-xs text-red-600">{{ form.category.errors|join:", " }}</p>
+        {% endif %}
+      </div>
+
+      <div class="flex items-end pb-2">
+        <label for="{{ form.is_active.id_for_label }}" class="inline-flex items-center gap-2 text-sm font-medium text-slate-800 cursor-pointer">
+          {{ form.is_active }}
+          <span>{{ form.is_active.label }}</span>
+        </label>
+      </div>
+    </div>
+
+    <fieldset>
+      <legend class="block text-xs font-semibold text-slate-700 mb-1.5">
+        {{ form.legal_entities.label }} <span class="text-red-600">*</span>
+      </legend>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 p-3 bg-slate-50 rounded-lg border border-slate-200 max-h-40 overflow-y-auto">
+        {% for cb in form.legal_entities %}
+        <label for="{{ cb.id_for_label }}" class="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+          {{ cb.tag }}
+          <span>{{ cb.choice_label }}</span>
+        </label>
+        {% empty %}
+        <p class="text-xs text-slate-500">No legal entities available in your scope.</p>
+        {% endfor %}
+      </div>
+      {% if form.legal_entities.errors %}
+      <p id="id_legal_entities_error" class="mt-1 text-xs text-red-600">{{ form.legal_entities.errors|join:", " }}</p>
+      {% endif %}
+    </fieldset>
+
+    <fieldset>
+      <legend class="block text-xs font-semibold text-slate-700 mb-1.5">
+        {{ form.packaging.label }} <span class="font-normal text-slate-500">(links size-specific DoCs)</span>
+      </legend>
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 p-3 bg-slate-50 rounded-lg border border-slate-200 max-h-40 overflow-y-auto">
+        {% for cb in form.packaging %}
+        <label for="{{ cb.id_for_label }}" class="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+          {{ cb.tag }}
+          <span>{{ cb.choice_label }}</span>
+        </label>
+        {% empty %}
+        <p class="text-xs text-slate-500 col-span-2">No packaging variants configured yet.</p>
+        {% endfor %}
+      </div>
+    </fieldset>
+
+    <div>
+      <label for="{{ form.short_description.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
+        {{ form.short_description.label }}
+      </label>
+      {{ form.short_description }}
+      {% if form.short_description.errors %}
+      <p id="id_short_description_error" class="mt-1 text-xs text-red-600">{{ form.short_description.errors|join:", " }}</p>
+      {% endif %}
+    </div>
+
+    <div>
+      <label for="{{ form.description.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
+        {{ form.description.label }}
+      </label>
+      {{ form.description }}
+    </div>
+
+    <div>
+      <label for="{{ form.usage_instructions.id_for_label }}" class="block text-xs font-semibold text-slate-700 mb-1">
+        {{ form.usage_instructions.label }}
+      </label>
+      {{ form.usage_instructions }}
+    </div>
+
+    <div class="space-y-2">
+      <label for="{{ form.image.id_for_label }}" class="block text-xs font-semibold text-slate-700">
+        {{ form.image.label }}
+      </label>
+      {% if is_edit and product.image %}
+      <div class="flex items-center gap-4 p-3 rounded-lg border border-slate-200 bg-slate-50">
+        <img src="{{ product.image.url }}" alt="{{ product.name }}" class="h-16 w-20 object-cover rounded border border-slate-200">
+        <label class="inline-flex items-center gap-2 text-xs font-medium text-red-700 cursor-pointer">
+          <input type="checkbox" name="clear_image" value="1" class="h-4 w-4 rounded border-slate-300">
+          <span>Remove current image</span>
+        </label>
+      </div>
+      {% endif %}
+      {{ form.image }}
+      {% if form.image.errors %}
+      <p id="id_image_error" class="mt-1 text-xs text-red-600">{{ form.image.errors|join:", " }}</p>
+      {% endif %}
+    </div>
+
+    <div class="pt-4 border-t border-slate-200 flex items-center justify-end gap-2">
+      <a href="{% if is_edit %}{% url 'product_detail' product.pk %}{% else %}{% url 'products' %}{% endif %}"
+        class="px-4 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100">
+        Cancel
+      </a>
+      <button type="submit"
+        class="px-5 py-2.5 rounded-lg bg-[#0f766e] hover:bg-[#0d5e57] text-sm font-semibold text-white cursor-pointer">
+        {% if is_edit %}Save Changes{% else %}Create Product{% endif %}
+      </button>
+    </div>
+  </form>
+</div>
+{% endblock %}

@@ -711,3 +711,218 @@ class SeedPortalAndPermissionsTests(TestCase):
             list(supplier_grp.permissions.values_list("codename", flat=True)),
             ["view_product"],
         )
+
+
+class MasterDataAndCatalogManagementTests(TestCase):
+    """Tests for Phase 2 UI: Categories, Packaging Variants, Products CRUD, and Document Types."""
+
+    def setUp(self):
+        call_command("seed_portal")
+        self.entity_ca = LegalEntity.objects.get(code="CANNA-CA")
+        self.entity_de = LegalEntity.objects.get(code="CANNA-DE")
+        self.country_ca = Country.objects.get(code="CA")
+
+        dm_grp = Group.objects.get(name="DM Role")
+        self.dm_user = User.objects.create_user(
+            email="dm_ca@canna.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        self.dm_user.groups.add(dm_grp)
+        self.dm_user.user_permissions.set(dm_grp.permissions.all())
+        self.dm_user.countries.set([self.country_ca])
+
+        cust_grp = Group.objects.get(name="Customer (LP User)")
+        self.customer = User.objects.create_user(
+            email="cust_ca@canna.com",
+            password="Password123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        self.customer.groups.add(cust_grp)
+        self.customer.user_permissions.set(cust_grp.permissions.all())
+        self.customer.countries.set([self.country_ca])
+
+    def test_dm_can_crud_categories_and_packaging_scoped_to_entity(self):
+        self.client.force_login(self.dm_user)
+
+        # Create Category
+        cat_resp = self.client.post(
+            reverse("product_category_create"),
+            {
+                "code": "substrates",
+                "name": "Substrates",
+                "description": "Growing media",
+                "legal_entities": [str(self.entity_ca.pk)],
+            },
+        )
+        self.assertRedirects(cat_resp, reverse("product_categories"))
+        cat = ProductCategory.objects.get(code="SUBSTRATES")
+        self.assertEqual(list(cat.legal_entities.all()), [self.entity_ca])
+
+        # Edit Category
+        edit_cat = self.client.post(
+            reverse("product_category_edit", args=[cat.pk]),
+            {
+                "code": "SUBSTRATES",
+                "name": "Substrates & Coco",
+                "description": "Updated",
+                "legal_entities": [str(self.entity_ca.pk)],
+            },
+        )
+        self.assertRedirects(edit_cat, reverse("product_categories"))
+        cat.refresh_from_db()
+        self.assertEqual(cat.name, "Substrates & Coco")
+
+        # Create Packaging Variant
+        pkg_resp = self.client.post(
+            reverse("product_packaging_create"),
+            {
+                "code": "20l",
+                "name": "20 L Jerrycan",
+                "description": "20 L",
+                "legal_entities": [str(self.entity_ca.pk)],
+            },
+        )
+        self.assertRedirects(pkg_resp, reverse("product_packaging"))
+        pkg = ProductPackaging.objects.get(code="20L")
+
+        # Edit Packaging Variant
+        edit_pkg = self.client.post(
+            reverse("product_packaging_edit", args=[pkg.pk]),
+            {
+                "code": "20L",
+                "name": "20 L Canister",
+                "description": "Updated",
+                "legal_entities": [str(self.entity_ca.pk)],
+            },
+        )
+        self.assertRedirects(edit_pkg, reverse("product_packaging"))
+        pkg.refresh_from_db()
+        self.assertEqual(pkg.name, "20 L Canister")
+
+        # Customer cannot mutate categories or packaging
+        self.client.force_login(self.customer)
+        self.assertEqual(
+            self.client.post(reverse("product_category_create"), {}).status_code, 403
+        )
+        self.assertEqual(
+            self.client.post(reverse("product_packaging_create"), {}).status_code, 403
+        )
+
+    def test_products_crud_permissions_and_archive_visibility(self):
+        cat = ProductCategory.objects.create(code="BASE", name="Base Nutrients")
+        cat.legal_entities.add(self.entity_ca)
+        pkg = ProductPackaging.objects.create(code="1L", name="1 L Bottle")
+        pkg.legal_entities.add(self.entity_ca)
+
+        # Customer gets 403 on create & edit
+        self.client.force_login(self.customer)
+        self.assertEqual(self.client.get(reverse("product_create")).status_code, 403)
+
+        # DM Role can create, edit, and archive product
+        self.client.force_login(self.dm_user)
+        self.assertEqual(self.client.get(reverse("product_create")).status_code, 200)
+        create_resp = self.client.post(
+            reverse("product_create"),
+            {
+                "product_code": "cn-tv-001",
+                "name": "Terra Vega",
+                "category": str(cat.pk),
+                "legal_entities": [str(self.entity_ca.pk)],
+                "packaging": [str(pkg.pk)],
+                "short_description": "Vegetative nutrient",
+                "description": "Full description",
+                "usage_instructions": "Mix 50 ml per 10 L",
+                "is_active": "on",
+            },
+        )
+        prod = Product.objects.get(product_code="CN-TV-001")
+        self.assertRedirects(create_resp, reverse("product_detail", args=[prod.pk]))
+        self.assertTrue(prod.is_active)
+
+        # Edit product
+        edit_resp = self.client.post(
+            reverse("product_edit", args=[prod.pk]),
+            {
+                "product_code": "CN-TV-001",
+                "name": "Terra Vega Pro",
+                "category": str(cat.pk),
+                "legal_entities": [str(self.entity_ca.pk)],
+                "packaging": [str(pkg.pk)],
+                "short_description": "Updated",
+                "description": "Updated desc",
+                "usage_instructions": "Mix 40 ml per 10 L",
+                "is_active": "on",
+            },
+        )
+        self.assertRedirects(edit_resp, reverse("product_detail", args=[prod.pk]))
+        prod.refresh_from_db()
+        self.assertEqual(prod.name, "Terra Vega Pro")
+
+        # Archive product via toggle-active
+        toggle_resp = self.client.post(reverse("product_toggle_active", args=[prod.pk]))
+        self.assertRedirects(toggle_resp, reverse("products"))
+        prod.refresh_from_db()
+        self.assertFalse(prod.is_active)
+
+        # Customer cannot view archived product; DM still can
+        self.assertEqual(
+            self.client.get(reverse("product_detail", args=[prod.pk])).status_code, 200
+        )
+        self.client.force_login(self.customer)
+        self.assertEqual(
+            self.client.get(reverse("product_detail", args=[prod.pk])).status_code, 404
+        )
+        self.assertEqual(
+            self.client.get(reverse("product_edit", args=[prod.pk])).status_code, 403
+        )
+
+    def test_document_types_crud_and_tag_booleans(self):
+        self.client.force_login(self.dm_user)
+
+        resp = self.client.get(reverse("document_types"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Safety Data Sheet (SDS)")
+
+        create_resp = self.client.post(
+            reverse("document_type_create"),
+            {
+                "code": "coa",
+                "name": "Certificate of Analysis",
+                "description": "Lot lab report",
+                "has_batch_no": "on",
+                "has_product": "on",
+            },
+        )
+        self.assertRedirects(create_resp, reverse("document_types"))
+        dt = DocumentType.objects.get(code="COA")
+        self.assertTrue(dt.has_batch_no)
+        self.assertFalse(dt.has_country)
+        self.assertTrue(dt.has_product)
+        self.assertFalse(dt.has_packaging)
+
+        edit_resp = self.client.post(
+            reverse("document_type_edit", args=[dt.pk]),
+            {
+                "code": "COA",
+                "name": "Certificate of Analysis (Updated)",
+                "description": "Lot lab report",
+                "has_batch_no": "on",
+                "has_country": "on",
+                "has_product": "on",
+            },
+        )
+        self.assertRedirects(edit_resp, reverse("document_types"))
+        dt.refresh_from_db()
+        self.assertEqual(dt.name, "Certificate of Analysis (Updated)")
+        self.assertTrue(dt.has_country)
+
+        # DM lacks delete_documenttype by default; Customer lacks view_documenttype
+        self.assertEqual(
+            self.client.post(reverse("document_type_delete", args=[dt.pk])).status_code,
+            403,
+        )
+        self.client.force_login(self.customer)
+        self.assertEqual(self.client.get(reverse("document_types")).status_code, 403)

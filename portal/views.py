@@ -34,10 +34,14 @@ from .forms import (
     CreateUserForm,
     CustomerPasswordChangeForm,
     CustomerRegistrationForm,
+    DocumentTypeForm,
     GroupCreateForm,
     InviteUserForm,
     LegalEntityForm,
     LoginForm,
+    ProductCategoryForm,
+    ProductForm,
+    ProductPackagingForm,
     ProfileUpdateForm,
 )
 from .models import (
@@ -49,6 +53,7 @@ from .models import (
     LegalEntity,
     Product,
     ProductCategory,
+    ProductPackaging,
     User,
 )
 from .tokens import invitation_token_generator
@@ -80,14 +85,36 @@ def _can_view_batches(user):
     return user.is_superuser or user.has_perm("portal.view_batch")
 
 
-def _scoped_products_queryset(user, is_global, selected_entity_id):
-    """Return active products visible to the user based on assigned countries/entities."""
+def _assignable_legal_entities_queryset(user):
+    """Return legal entities this user is permitted to assign to catalog records."""
+    if _is_global_scope(user):
+        return LegalEntity.objects.order_by("name")
+    return user.legal_entities.order_by("name")
+
+
+def _scoped_master_queryset(model_cls, user, is_global, selected_entity_id):
+    """Return entity-scoped ProductCategory or ProductPackaging queryset."""
+    qs = model_cls.objects.prefetch_related("legal_entities").order_by("name")
+    if is_global:
+        if selected_entity_id != "all":
+            qs = qs.filter(legal_entities__pk=selected_entity_id)
+        return qs.distinct()
+
+    entity_ids = list(user.legal_entities.values_list("pk", flat=True))
+    if not entity_ids:
+        return model_cls.objects.none()
+    return qs.filter(legal_entities__pk__in=entity_ids).distinct()
+
+
+def _scoped_products_queryset(user, is_global, selected_entity_id, active_only=True):
+    """Return products visible to the user based on assigned countries/entities."""
     qs = (
-        Product.objects.filter(is_active=True)
-        .select_related("category")
+        Product.objects.select_related("category")
         .prefetch_related("legal_entities", "packaging")
         .order_by("name")
     )
+    if active_only:
+        qs = qs.filter(is_active=True)
     if is_global:
         if selected_entity_id != "all":
             qs = qs.filter(legal_entities__pk=selected_entity_id)
@@ -1012,14 +1039,30 @@ def user_resend_invite_view(request, user_id):
 
 @login_required
 def products_view(request):
-    """Read-only Products Catalog scoped to the customer's assigned countries/entities."""
+    """Products Catalog scoped to assigned countries/entities (with visibility filter for managers)."""
     if not _can_view_products(request.user):
         raise PermissionDenied
 
     ctx = _shell_context(request, "products")
+    can_manage_catalog = request.user.is_superuser or request.user.has_perm(
+        "portal.change_product"
+    ) or request.user.has_perm("portal.add_product")
+
+    visibility = request.GET.get("visibility", "all" if can_manage_catalog else "active")
+    if not can_manage_catalog:
+        visibility = "active"
+
     base_products = _scoped_products_queryset(
-        request.user, ctx["is_global"], ctx["selected_entity_id"]
+        request.user,
+        ctx["is_global"],
+        ctx["selected_entity_id"],
+        active_only=not can_manage_catalog,
     )
+    if can_manage_catalog:
+        if visibility == "active":
+            base_products = base_products.filter(is_active=True)
+        elif visibility == "archived":
+            base_products = base_products.filter(is_active=False)
 
     search_query = request.GET.get("q", "").strip()
     selected_category = request.GET.get("category", "").strip()
@@ -1048,6 +1091,8 @@ def products_view(request):
             "categories": category_rows,
             "selected_category": selected_category,
             "search_query": search_query,
+            "can_manage_catalog": can_manage_catalog,
+            "visibility": visibility,
         }
     )
     return render(request, "portal/products.html", ctx)
@@ -1060,8 +1105,14 @@ def product_detail_view(request, product_id):
         raise PermissionDenied
 
     ctx = _shell_context(request, "products")
+    can_manage_catalog = request.user.is_superuser or request.user.has_perm(
+        "portal.change_product"
+    ) or request.user.has_perm("portal.add_product")
     scoped_products = _scoped_products_queryset(
-        request.user, ctx["is_global"], ctx["selected_entity_id"]
+        request.user,
+        ctx["is_global"],
+        ctx["selected_entity_id"],
+        active_only=not can_manage_catalog,
     )
     product = get_object_or_404(scoped_products, pk=product_id)
 
@@ -1081,6 +1132,7 @@ def product_detail_view(request, product_id):
             "packaging_variants": product.packaging.all().order_by("name"),
             "product_entities": product.legal_entities.all().order_by("name"),
             "linked_documents": linked_docs,
+            "can_manage_catalog": can_manage_catalog,
         }
     )
     return render(request, "portal/product_detail.html", ctx)
@@ -1684,3 +1736,523 @@ def group_create_view(request):
 
     messages.success(request, f"Created group '{new_group.name}'.")
     return _permissions_redirect(new_group.pk)
+
+
+def _catalog_master_redirect(url_name, entity="all"):
+    if entity and entity != "all":
+        return redirect(f"{reverse(url_name)}?{urlencode({'entity': entity})}")
+    return redirect(url_name)
+
+
+def _build_catalog_master_context(
+    request,
+    model_cls,
+    form_cls,
+    active_tab,
+    form=None,
+    open_modal="",
+    edit_action="",
+):
+    """Shared context builder for Product Categories and Packaging Variants."""
+    ctx = _shell_context(request, "products")
+    items_qs = _scoped_master_queryset(
+        model_cls, request.user, ctx["is_global"], ctx["selected_entity_id"]
+    )
+    search_query = request.GET.get("q", "").strip()
+    if search_query:
+        items_qs = items_qs.filter(
+            Q(code__icontains=search_query)
+            | Q(name__icontains=search_query)
+            | Q(description__icontains=search_query)
+        )
+
+    assignable_entities = _assignable_legal_entities_queryset(request.user)
+    ctx.update(
+        {
+            "catalog_tab": active_tab,
+            "items_list": items_qs,
+            "assignable_entities": assignable_entities,
+            "master_form": form or form_cls(entity_queryset=assignable_entities),
+            "open_modal": open_modal,
+            "edit_action": edit_action,
+            "search_query": search_query,
+        }
+    )
+    return ctx
+
+
+def _handle_catalog_master_save(
+    request,
+    model_cls,
+    form_cls,
+    template_name,
+    url_name,
+    active_tab,
+    label,
+    edit_url_name,
+    instance=None,
+):
+    """Shared create/update handler for ProductCategory and ProductPackaging."""
+    assignable_entities = _assignable_legal_entities_queryset(request.user)
+    form = form_cls(
+        request.POST,
+        instance=instance,
+        entity_queryset=assignable_entities,
+    )
+    if not form.is_valid():
+        return render(
+            request,
+            template_name,
+            _build_catalog_master_context(
+                request,
+                model_cls,
+                form_cls,
+                active_tab,
+                form=form,
+                open_modal="edit" if instance else "create",
+                edit_action=reverse(edit_url_name, args=[instance.pk]) if instance else "",
+            ),
+        )
+
+    if instance is None:
+        obj = model_cls.objects.create(
+            code=form.cleaned_data["code"],
+            name=form.cleaned_data["name"],
+            description=form.cleaned_data.get("description", "").strip(),
+            created_by=request.user,
+            updated_by=request.user,
+        )
+        verb = "Created"
+    else:
+        obj = instance
+        obj.code = form.cleaned_data["code"]
+        obj.name = form.cleaned_data["name"]
+        obj.description = form.cleaned_data.get("description", "").strip()
+        obj.updated_by = request.user
+        obj.save()
+        verb = "Updated"
+
+    obj.legal_entities.set(form.cleaned_data["legal_entities"])
+    messages.success(request, f"{verb} {label} {obj.name} ({obj.code}).")
+    return _catalog_master_redirect(url_name, request.POST.get("entity", "all"))
+
+
+def _handle_catalog_master_delete(request, model_cls, obj_id, url_name, label):
+    """Shared delete handler for entity-scoped master records."""
+    is_global = _is_global_scope(request.user)
+    scoped = _scoped_master_queryset(model_cls, request.user, is_global, "all")
+    obj = get_object_or_404(scoped, pk=obj_id)
+    display = f"{obj.name} ({obj.code})"
+    try:
+        obj.delete()
+        messages.success(request, f"Deleted {label} {display}.")
+    except ProtectedError:
+        messages.error(
+            request,
+            f"Cannot delete {display} while products or documents are linked to it.",
+        )
+    return _catalog_master_redirect(url_name, request.POST.get("entity", "all"))
+
+
+@login_required
+def product_categories_view(request):
+    """List Product Categories scoped to the user's legal entities."""
+    if not (
+        request.user.has_perm("portal.view_productcategory")
+        or request.user.has_perm("portal.add_productcategory")
+        or request.user.has_perm("portal.change_productcategory")
+    ):
+        raise PermissionDenied
+    return render(
+        request,
+        "portal/product_categories.html",
+        _build_catalog_master_context(
+            request, ProductCategory, ProductCategoryForm, "categories"
+        ),
+    )
+
+
+@login_required
+@require_POST
+@permission_required("portal.add_productcategory", raise_exception=True)
+def product_category_create_view(request):
+    """Create a ProductCategory scoped to selected legal entities."""
+    return _handle_catalog_master_save(
+        request,
+        ProductCategory,
+        ProductCategoryForm,
+        "portal/product_categories.html",
+        "product_categories",
+        "categories",
+        "category",
+        "product_category_edit",
+    )
+
+
+@login_required
+@require_POST
+@permission_required("portal.change_productcategory", raise_exception=True)
+def product_category_edit_view(request, category_id):
+    """Update an entity-scoped ProductCategory."""
+    is_global = _is_global_scope(request.user)
+    scoped = _scoped_master_queryset(ProductCategory, request.user, is_global, "all")
+    category = get_object_or_404(scoped, pk=category_id)
+    return _handle_catalog_master_save(
+        request,
+        ProductCategory,
+        ProductCategoryForm,
+        "portal/product_categories.html",
+        "product_categories",
+        "categories",
+        "category",
+        "product_category_edit",
+        instance=category,
+    )
+
+
+@login_required
+@require_POST
+@permission_required("portal.delete_productcategory", raise_exception=True)
+def product_category_delete_view(request, category_id):
+    """Delete an unlinked ProductCategory."""
+    return _handle_catalog_master_delete(
+        request, ProductCategory, category_id, "product_categories", "category"
+    )
+
+
+@login_required
+def product_packaging_view(request):
+    """List Product Packaging Variants scoped to the user's legal entities."""
+    if not (
+        request.user.has_perm("portal.view_productpackaging")
+        or request.user.has_perm("portal.add_productpackaging")
+        or request.user.has_perm("portal.change_productpackaging")
+    ):
+        raise PermissionDenied
+    return render(
+        request,
+        "portal/product_packaging.html",
+        _build_catalog_master_context(
+            request, ProductPackaging, ProductPackagingForm, "packaging"
+        ),
+    )
+
+
+@login_required
+@require_POST
+@permission_required("portal.add_productpackaging", raise_exception=True)
+def product_packaging_create_view(request):
+    """Create a ProductPackaging variant scoped to selected legal entities."""
+    return _handle_catalog_master_save(
+        request,
+        ProductPackaging,
+        ProductPackagingForm,
+        "portal/product_packaging.html",
+        "product_packaging",
+        "packaging",
+        "packaging variant",
+        "product_packaging_edit",
+    )
+
+
+@login_required
+@require_POST
+@permission_required("portal.change_productpackaging", raise_exception=True)
+def product_packaging_edit_view(request, packaging_id):
+    """Update an entity-scoped ProductPackaging variant."""
+    is_global = _is_global_scope(request.user)
+    scoped = _scoped_master_queryset(ProductPackaging, request.user, is_global, "all")
+    packaging = get_object_or_404(scoped, pk=packaging_id)
+    return _handle_catalog_master_save(
+        request,
+        ProductPackaging,
+        ProductPackagingForm,
+        "portal/product_packaging.html",
+        "product_packaging",
+        "packaging",
+        "packaging variant",
+        "product_packaging_edit",
+        instance=packaging,
+    )
+
+
+@login_required
+@require_POST
+@permission_required("portal.delete_productpackaging", raise_exception=True)
+def product_packaging_delete_view(request, packaging_id):
+    """Delete an unlinked ProductPackaging variant."""
+    return _handle_catalog_master_delete(
+        request, ProductPackaging, packaging_id, "product_packaging", "packaging variant"
+    )
+
+
+def _product_form_querysets(user):
+    """Return legal-entity-scoped querysets for ProductForm."""
+    is_global = _is_global_scope(user)
+    return (
+        _assignable_legal_entities_queryset(user),
+        _scoped_master_queryset(ProductCategory, user, is_global, "all"),
+        _scoped_master_queryset(ProductPackaging, user, is_global, "all"),
+    )
+
+
+@login_required
+@permission_required("portal.add_product", raise_exception=True)
+def product_create_view(request):
+    """Create a new Product in the catalog."""
+    ctx = _shell_context(request, "products")
+    entities_qs, categories_qs, packaging_qs = _product_form_querysets(request.user)
+
+    form = ProductForm(
+        request.POST or None,
+        request.FILES or None,
+        entity_queryset=entities_qs,
+        category_queryset=categories_qs,
+        packaging_queryset=packaging_qs,
+    )
+
+    if request.method == "POST" and form.is_valid():
+        product = Product.objects.create(
+            product_code=form.cleaned_data["product_code"],
+            name=form.cleaned_data["name"],
+            category=form.cleaned_data["category"],
+            short_description=form.cleaned_data.get("short_description", "").strip(),
+            description=form.cleaned_data.get("description", "").strip(),
+            usage_instructions=form.cleaned_data.get("usage_instructions", "").strip(),
+            image=form.cleaned_data.get("image") or None,
+            is_active=bool(form.cleaned_data.get("is_active")),
+            created_by=request.user,
+            updated_by=request.user,
+        )
+        product.legal_entities.set(form.cleaned_data["legal_entities"])
+        product.packaging.set(form.cleaned_data.get("packaging") or [])
+        messages.success(request, f"Created product {product.name} ({product.product_code}).")
+        return redirect("product_detail", product_id=product.pk)
+
+    ctx.update({"form": form, "product": None, "is_edit": False})
+    return render(request, "portal/product_form.html", ctx)
+
+
+@login_required
+@permission_required("portal.change_product", raise_exception=True)
+def product_edit_view(request, product_id):
+    """Edit an existing Product or update its active/archived visibility."""
+    ctx = _shell_context(request, "products")
+    scoped_products = _scoped_products_queryset(
+        request.user, ctx["is_global"], "all", active_only=False
+    )
+    product = get_object_or_404(scoped_products, pk=product_id)
+    entities_qs, categories_qs, packaging_qs = _product_form_querysets(request.user)
+
+    initial = {
+        "product_code": product.product_code,
+        "name": product.name,
+        "category": product.category_id,
+        "legal_entities": list(product.legal_entities.values_list("pk", flat=True)),
+        "packaging": list(product.packaging.values_list("pk", flat=True)),
+        "short_description": product.short_description,
+        "description": product.description,
+        "usage_instructions": product.usage_instructions,
+        "is_active": product.is_active,
+    }
+
+    form = ProductForm(
+        request.POST or None,
+        request.FILES or None,
+        initial=initial,
+        instance=product,
+        entity_queryset=entities_qs,
+        category_queryset=categories_qs,
+        packaging_queryset=packaging_qs,
+    )
+
+    if request.method == "POST" and form.is_valid():
+        product.product_code = form.cleaned_data["product_code"]
+        product.name = form.cleaned_data["name"]
+        product.category = form.cleaned_data["category"]
+        product.short_description = form.cleaned_data.get("short_description", "").strip()
+        product.description = form.cleaned_data.get("description", "").strip()
+        product.usage_instructions = form.cleaned_data.get("usage_instructions", "").strip()
+        product.is_active = bool(form.cleaned_data.get("is_active"))
+        if request.POST.get("clear_image") == "1":
+            product.image = None
+        elif form.cleaned_data.get("image"):
+            product.image = form.cleaned_data["image"]
+        product.updated_by = request.user
+        product.save()
+
+        product.legal_entities.set(form.cleaned_data["legal_entities"])
+        product.packaging.set(form.cleaned_data.get("packaging") or [])
+        messages.success(request, f"Updated product {product.name} ({product.product_code}).")
+        return redirect("product_detail", product_id=product.pk)
+
+    ctx.update({"form": form, "product": product, "is_edit": True})
+    return render(request, "portal/product_form.html", ctx)
+
+
+@login_required
+@require_POST
+@permission_required("portal.change_product", raise_exception=True)
+def product_toggle_active_view(request, product_id):
+    """Archive or publish (activate) a Product in the catalog."""
+    is_global = _is_global_scope(request.user)
+    scoped_products = _scoped_products_queryset(
+        request.user, is_global, "all", active_only=False
+    )
+    product = get_object_or_404(scoped_products, pk=product_id)
+    product.is_active = not product.is_active
+    product.updated_by = request.user
+    product.save()
+    state_label = "Published" if product.is_active else "Archived"
+    messages.success(request, f"{state_label} {product.name} ({product.product_code}).")
+
+    next_url = request.POST.get("next", "")
+    if next_url and url_has_allowed_host_and_scheme(
+        next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
+    ):
+        return redirect(next_url)
+    return redirect("products")
+
+
+@login_required
+@require_POST
+@permission_required("portal.delete_product", raise_exception=True)
+def product_delete_view(request, product_id):
+    """Delete an unreferenced Product or advise archiving when protected."""
+    is_global = _is_global_scope(request.user)
+    scoped_products = _scoped_products_queryset(
+        request.user, is_global, "all", active_only=False
+    )
+    product = get_object_or_404(scoped_products, pk=product_id)
+    label = f"{product.name} ({product.product_code})"
+    try:
+        product.delete()
+        messages.success(request, f"Deleted product {label}.")
+    except ProtectedError:
+        messages.error(
+            request,
+            f"Cannot delete {label} because batches are linked to it. Archive it instead.",
+        )
+    return redirect("products")
+
+
+def _build_document_types_context(
+    request, form=None, open_modal="", edit_action=""
+):
+    """Build template context for the Document Types Master screen."""
+    ctx = _shell_context(request, "documents")
+    types_qs = DocumentType.objects.order_by("name")
+    search_query = request.GET.get("q", "").strip()
+    if search_query:
+        types_qs = types_qs.filter(
+            Q(code__icontains=search_query)
+            | Q(name__icontains=search_query)
+            | Q(description__icontains=search_query)
+        )
+
+    ctx.update(
+        {
+            "doc_types_list": types_qs,
+            "doc_type_form": form or DocumentTypeForm(),
+            "open_modal": open_modal,
+            "edit_action": edit_action,
+            "search_query": search_query,
+        }
+    )
+    return ctx
+
+
+@login_required
+def document_types_view(request):
+    """Render Document Types Master with dynamic metadata tag booleans."""
+    if not (
+        request.user.has_perm("portal.view_documenttype")
+        or request.user.has_perm("portal.add_documenttype")
+        or request.user.has_perm("portal.change_documenttype")
+    ):
+        raise PermissionDenied
+    return render(
+        request,
+        "portal/document_types.html",
+        _build_document_types_context(request),
+    )
+
+
+@login_required
+@require_POST
+@permission_required("portal.add_documenttype", raise_exception=True)
+def document_type_create_view(request):
+    """Create a DocumentType and its dynamic tag booleans."""
+    form = DocumentTypeForm(request.POST)
+    if not form.is_valid():
+        return render(
+            request,
+            "portal/document_types.html",
+            _build_document_types_context(
+                request, form=form, open_modal="create"
+            ),
+        )
+
+    dt = DocumentType.objects.create(
+        code=form.cleaned_data["code"],
+        name=form.cleaned_data["name"],
+        description=form.cleaned_data.get("description", "").strip(),
+        has_batch_no=bool(form.cleaned_data.get("has_batch_no")),
+        has_country=bool(form.cleaned_data.get("has_country")),
+        has_product=bool(form.cleaned_data.get("has_product")),
+        has_packaging=bool(form.cleaned_data.get("has_packaging")),
+        created_by=request.user,
+        updated_by=request.user,
+    )
+    messages.success(request, f"Created document type {dt.name} ({dt.code}).")
+    return redirect("document_types")
+
+
+@login_required
+@require_POST
+@permission_required("portal.change_documenttype", raise_exception=True)
+def document_type_edit_view(request, doc_type_id):
+    """Update a DocumentType and its dynamic tag booleans."""
+    dt = get_object_or_404(DocumentType, pk=doc_type_id)
+    form = DocumentTypeForm(request.POST, instance=dt)
+    if not form.is_valid():
+        return render(
+            request,
+            "portal/document_types.html",
+            _build_document_types_context(
+                request,
+                form=form,
+                open_modal="edit",
+                edit_action=reverse("document_type_edit", args=[dt.pk]),
+            ),
+        )
+
+    dt.code = form.cleaned_data["code"]
+    dt.name = form.cleaned_data["name"]
+    dt.description = form.cleaned_data.get("description", "").strip()
+    dt.has_batch_no = bool(form.cleaned_data.get("has_batch_no"))
+    dt.has_country = bool(form.cleaned_data.get("has_country"))
+    dt.has_product = bool(form.cleaned_data.get("has_product"))
+    dt.has_packaging = bool(form.cleaned_data.get("has_packaging"))
+    dt.updated_by = request.user
+    dt.save()
+    messages.success(request, f"Updated document type {dt.name} ({dt.code}).")
+    return redirect("document_types")
+
+
+@login_required
+@require_POST
+@permission_required("portal.delete_documenttype", raise_exception=True)
+def document_type_delete_view(request, doc_type_id):
+    """Delete an unlinked DocumentType or report protected references."""
+    dt = get_object_or_404(DocumentType, pk=doc_type_id)
+    label = f"{dt.name} ({dt.code})"
+    try:
+        dt.delete()
+        messages.success(request, f"Deleted document type {label}.")
+    except ProtectedError:
+        messages.error(
+            request,
+            f"Cannot delete {label} while documents or batches reference it.",
+        )
+    return redirect("document_types")

@@ -12,13 +12,44 @@
         Browse CANNA formulations, usage instructions, container sizes, and country-published compliance documents.
       </p>
     </div>
-    {% if request.user.is_staff and perms.portal.add_product %}
-    <a href="/admin/portal/product/add/"
-      class="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0f766e] hover:bg-[#0d5e57] text-xs font-semibold text-white shrink-0">
-      + Manage in Admin
+    <div class="flex items-center gap-2.5 flex-wrap shrink-0">
+      {% if perms.portal.add_productcategory %}
+      <a href="{% url 'product_categories' %}{% if selected_entity_id != 'all' %}?entity={{ selected_entity_id|urlencode }}{% endif %}"
+        class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700">
+        Manage Categories
+      </a>
+      {% endif %}
+      {% if perms.portal.add_product %}
+      <a href="{% url 'product_create' %}"
+        class="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0f766e] hover:bg-[#0d5e57] text-xs font-semibold text-white">
+        + Add Product
+      </a>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if perms.portal.view_productpackaging or perms.portal.add_productpackaging or perms.portal.change_productpackaging or perms.portal.view_productcategory or perms.portal.add_productcategory or perms.portal.change_productcategory %}
+  <!-- Products Module Sub-Tabs -->
+  <nav aria-label="Products sections" class="border-b border-slate-200 flex items-center gap-1 overflow-x-auto">
+    <a href="{% url 'products' %}{% if selected_entity_id != 'all' %}?entity={{ selected_entity_id|urlencode }}{% endif %}"
+      aria-current="page"
+      class="px-4 py-3 text-sm font-semibold border-b-2 border-[#0f766e] text-[#0f766e] whitespace-nowrap">
+      Products
+    </a>
+    {% if perms.portal.view_productpackaging or perms.portal.add_productpackaging or perms.portal.change_productpackaging %}
+    <a href="{% url 'product_packaging' %}{% if selected_entity_id != 'all' %}?entity={{ selected_entity_id|urlencode }}{% endif %}"
+      class="px-4 py-3 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-900 whitespace-nowrap">
+      Packaging (Variants)
     </a>
     {% endif %}
-  </div>
+    {% if perms.portal.view_productcategory or perms.portal.add_productcategory or perms.portal.change_productcategory %}
+    <a href="{% url 'product_categories' %}{% if selected_entity_id != 'all' %}?entity={{ selected_entity_id|urlencode }}{% endif %}"
+      class="px-4 py-3 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-900 whitespace-nowrap">
+      Categories
+    </a>
+    {% endif %}
+  </nav>
+  {% endif %}
 
   <!-- Search & Category Filter Bar -->
   <div class="bg-white rounded-xl border border-slate-200 p-4 space-y-4">
@@ -41,6 +72,14 @@
           class="w-full pl-10 pr-4 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:bg-white focus:outline-none focus:border-[#0f766e]">
       </div>
       <div class="flex items-center gap-2">
+        {% if can_manage_catalog %}
+        <select name="visibility" aria-label="Filter by catalog visibility"
+          class="min-h-10 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:outline-none focus:border-[#0f766e]">
+          <option value="all" {% if visibility == "all" %}selected{% endif %}>All Publish States</option>
+          <option value="active" {% if visibility == "active" %}selected{% endif %}>Published / Active</option>
+          <option value="archived" {% if visibility == "archived" %}selected{% endif %}>Archived only</option>
+        </select>
+        {% endif %}
         <button type="submit"
           class="px-4 py-2 rounded-lg bg-[#0f766e] hover:bg-[#0d5e57] text-sm font-semibold text-white cursor-pointer">
           Filter
@@ -101,6 +140,11 @@
         <span class="absolute top-3 left-3 inline-flex items-center px-2.5 py-1 rounded-md text-[11px] font-semibold bg-slate-900/80 text-white">
           {{ product.category.name }}
         </span>
+        {% if can_manage_catalog %}
+        <span class="absolute top-3 right-3 inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold {% if product.is_active %}bg-emerald-600/90 text-white{% else %}bg-amber-600/90 text-white{% endif %}">
+          {% if product.is_active %}Published{% else %}Archived{% endif %}
+        </span>
+        {% endif %}
       </div>
 
       <div class="p-5 flex-1 flex flex-col">
@@ -120,11 +164,35 @@
           <span class="shrink-0 tabular-nums">{{ product.packaging.count }} size{{ product.packaging.count|pluralize }}</span>
         </div>
 
-        <div class="mt-3">
+        <div class="mt-3 flex items-center justify-between gap-2">
           <a href="{% url 'product_detail' product.pk %}"
             class="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0f766e] hover:text-[#0d5e57]">
             <span>↗ View product</span>
           </a>
+          {% if perms.portal.change_product or perms.portal.delete_product %}
+          <div class="flex items-center gap-2.5 text-xs font-semibold">
+            {% if perms.portal.change_product %}
+            <a href="{% url 'product_edit' product.pk %}" class="text-slate-600 hover:text-slate-900 hover:underline">
+              Edit
+            </a>
+            <form method="post" action="{% url 'product_toggle_active' product.pk %}" class="inline">
+              {% csrf_token %}
+              <input type="hidden" name="next" value="{{ request.get_full_path }}">
+              <button type="submit"
+                class="cursor-pointer hover:underline {% if product.is_active %}text-amber-700{% else %}text-emerald-700{% endif %}">
+                {% if product.is_active %}Archive{% else %}Publish{% endif %}
+              </button>
+            </form>
+            {% endif %}
+            {% if perms.portal.delete_product %}
+            <form method="post" action="{% url 'product_delete' product.pk %}" class="inline"
+              onsubmit="return confirm('Delete product {{ product.name|escapejs }}?');">
+              {% csrf_token %}
+              <button type="submit" class="text-red-600 hover:underline cursor-pointer">Delete</button>
+            </form>
+            {% endif %}
+          </div>
+          {% endif %}
         </div>
       </div>
     </article>

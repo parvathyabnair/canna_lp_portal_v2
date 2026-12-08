@@ -13,6 +13,21 @@
     </div>
   </div>
 
+  {% if perms.portal.view_documenttype or perms.portal.add_documenttype or perms.portal.change_documenttype %}
+  <!-- Documents Module Sub-Tabs -->
+  <nav aria-label="Documents sections" class="border-b border-slate-200 flex items-center gap-1 overflow-x-auto">
+    <a href="{% url 'documents' %}{% if selected_entity_id != 'all' %}?entity={{ selected_entity_id|urlencode }}{% endif %}"
+      aria-current="page"
+      class="px-4 py-3 text-sm font-semibold border-b-2 border-[#0f766e] text-[#0f766e] whitespace-nowrap">
+      Documents
+    </a>
+    <a href="{% url 'document_types' %}{% if selected_entity_id != 'all' %}?entity={{ selected_entity_id|urlencode }}{% endif %}"
+      class="px-4 py-3 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-900 whitespace-nowrap">
+      Document Types
+    </a>
+  </nav>
+  {% endif %}
+
   <!-- Filter Bar -->
   <form method="get" action="{% url 'documents' %}"
     class="bg-white rounded-xl border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">

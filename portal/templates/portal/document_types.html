@@ -1,0 +1,362 @@
+{% extends "portal/app_base.html" %}
+
+{% block title %}Document Types Master — CANNA LP Portal{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+  <!-- Header -->
+  <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900 tracking-tight">Documents</h1>
+      <p class="text-sm text-slate-500 mt-1">
+        Single active regulatory PDF per mapping. Manage publishing, uploads, and document types.
+      </p>
+    </div>
+
+    {% if perms.portal.add_documenttype %}
+    <button type="button" data-open-dialog="create-doctype-dialog"
+      class="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0f766e] hover:bg-[#0d5e57] text-sm font-semibold text-white shrink-0 cursor-pointer">
+      + Add Document Type
+    </button>
+    {% endif %}
+  </div>
+
+  <!-- Documents Module Sub-Tabs -->
+  <nav aria-label="Documents sections" class="border-b border-slate-200 flex items-center gap-1 overflow-x-auto">
+    {% if can_view_documents %}
+    <a href="{% url 'documents' %}{% if selected_entity_id != 'all' %}?entity={{ selected_entity_id|urlencode }}{% endif %}"
+      class="px-4 py-3 text-sm font-medium border-b-2 border-transparent text-slate-500 hover:text-slate-900 whitespace-nowrap">
+      Documents
+    </a>
+    {% endif %}
+    <a href="{% url 'document_types' %}{% if selected_entity_id != 'all' %}?entity={{ selected_entity_id|urlencode }}{% endif %}"
+      aria-current="page"
+      class="px-4 py-3 text-sm font-semibold border-b-2 border-[#0f766e] text-[#0f766e] whitespace-nowrap">
+      Document Types
+    </a>
+  </nav>
+
+  <!-- Document Types Master Table -->
+  <section class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+    <div class="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div>
+        <h2 class="text-base font-semibold text-slate-900">Document Types Master</h2>
+        <p class="text-xs text-slate-500 mt-0.5">
+          Tag booleans control which metadata fields appear dynamically during PDF upload and mapping.
+        </p>
+      </div>
+      {% if search_query %}
+      <a href="{% url 'document_types' %}" class="text-xs font-medium text-[#0f766e] hover:underline">
+        Clear filter "{{ search_query }}"
+      </a>
+      {% endif %}
+    </div>
+
+    {% if not doc_types_list %}
+    <div class="px-6 py-12 text-center text-sm text-slate-500">
+      No document types configured yet.
+    </div>
+    {% else %}
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead>
+          <tr class="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
+            <th scope="col" class="py-3 px-6">Code</th>
+            <th scope="col" class="py-3 px-4">Document Type Name</th>
+            <th scope="col" class="py-3 px-3 text-center">Batch No</th>
+            <th scope="col" class="py-3 px-3 text-center">Country</th>
+            <th scope="col" class="py-3 px-3 text-center">Product</th>
+            <th scope="col" class="py-3 px-3 text-center">Packaging (Variant)</th>
+            {% if perms.portal.change_documenttype or perms.portal.delete_documenttype %}
+            <th scope="col" class="py-3 px-6 text-right">Actions</th>
+            {% endif %}
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100 text-sm">
+          {% for dt in doc_types_list %}
+          <tr class="hover:bg-slate-50/80 transition-colors">
+            <td class="py-3.5 px-6 whitespace-nowrap">
+              <span class="font-mono text-xs font-bold text-slate-900">{{ dt.code }}</span>
+            </td>
+            <td class="py-3.5 px-4">
+              <div class="font-semibold text-slate-900">{{ dt.name }}</div>
+              {% if dt.description %}
+              <div class="text-xs text-slate-500 max-w-md truncate">{{ dt.description }}</div>
+              {% endif %}
+            </td>
+            <td class="py-3.5 px-3 text-center text-xs font-semibold">
+              {% if dt.has_batch_no %}<span class="text-[#0f766e]">Required</span>{% else %}<span class="text-slate-400">Off</span>{% endif %}
+            </td>
+            <td class="py-3.5 px-3 text-center text-xs font-semibold">
+              {% if dt.has_country %}<span class="text-[#0f766e]">Required</span>{% else %}<span class="text-slate-400">Off</span>{% endif %}
+            </td>
+            <td class="py-3.5 px-3 text-center text-xs font-semibold">
+              {% if dt.has_product %}<span class="text-[#0f766e]">Required</span>{% else %}<span class="text-slate-400">Off</span>{% endif %}
+            </td>
+            <td class="py-3.5 px-3 text-center text-xs font-semibold">
+              {% if dt.has_packaging %}<span class="text-[#0f766e]">Required</span>{% else %}<span class="text-slate-400">Off</span>{% endif %}
+            </td>
+            {% if perms.portal.change_documenttype or perms.portal.delete_documenttype %}
+            <td class="py-3.5 px-6 text-right whitespace-nowrap space-x-3 text-xs font-semibold">
+              {% if perms.portal.change_documenttype %}
+              <button type="button" data-edit-doctype
+                data-action="{% url 'document_type_edit' dt.pk %}"
+                data-code="{{ dt.code }}"
+                data-name="{{ dt.name }}"
+                data-description="{{ dt.description }}"
+                data-batch="{{ dt.has_batch_no|yesno:'1,0' }}"
+                data-country="{{ dt.has_country|yesno:'1,0' }}"
+                data-product="{{ dt.has_product|yesno:'1,0' }}"
+                data-packaging="{{ dt.has_packaging|yesno:'1,0' }}"
+                class="text-slate-700 hover:text-slate-950 hover:underline cursor-pointer">
+                Edit
+              </button>
+              {% endif %}
+              {% if perms.portal.delete_documenttype %}
+              <button type="button" data-delete-doctype
+                data-action="{% url 'document_type_delete' dt.pk %}"
+                data-label="document type {{ dt.name }} ({{ dt.code }})"
+                class="text-red-600 hover:text-red-800 hover:underline cursor-pointer">
+                Delete
+              </button>
+              {% endif %}
+            </td>
+            {% endif %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </section>
+</div>
+
+<!-- Create Document Type Dialog -->
+{% if perms.portal.add_documenttype %}
+<dialog id="create-doctype-dialog" class="m-auto w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-0 shadow-xl">
+  <form method="post" action="{% url 'document_type_create' %}" class="p-6 space-y-4">
+    {% csrf_token %}
+    <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+      <h2 class="text-base font-bold text-slate-900">Add Document Type</h2>
+      <button type="button" data-close-dialog="create-doctype-dialog"
+        class="text-slate-400 hover:text-slate-700 text-lg leading-none px-1 cursor-pointer" aria-label="Close">&times;</button>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div>
+        <label for="id_create_dt_code" class="block text-xs font-semibold text-slate-700 mb-1">
+          Code <span class="text-red-600">*</span>
+        </label>
+        <input id="id_create_dt_code" name="code" type="text" required maxlength="20"
+          value="{% if open_modal == 'create' %}{{ doc_type_form.code.value|default:'' }}{% endif %}"
+          placeholder="e.g., SDS"
+          class="w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 uppercase focus:border-[#0f766e] focus:outline-none">
+        {% if open_modal == "create" and doc_type_form.code.errors %}
+        <p class="mt-1 text-xs text-red-600">{{ doc_type_form.code.errors|join:", " }}</p>
+        {% endif %}
+      </div>
+
+      <div>
+        <label for="id_create_dt_name" class="block text-xs font-semibold text-slate-700 mb-1">
+          Name <span class="text-red-600">*</span>
+        </label>
+        <input id="id_create_dt_name" name="name" type="text" required maxlength="100"
+          value="{% if open_modal == 'create' %}{{ doc_type_form.name.value|default:'' }}{% endif %}"
+          placeholder="e.g., Safety Data Sheet (SDS)"
+          class="w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0f766e] focus:outline-none">
+        {% if open_modal == "create" and doc_type_form.name.errors %}
+        <p class="mt-1 text-xs text-red-600">{{ doc_type_form.name.errors|join:", " }}</p>
+        {% endif %}
+      </div>
+    </div>
+
+    <div>
+      <label for="id_create_dt_desc" class="block text-xs font-semibold text-slate-700 mb-1">Description</label>
+      <textarea id="id_create_dt_desc" name="description" rows="2"
+        class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0f766e] focus:outline-none">{% if open_modal == 'create' %}{{ doc_type_form.description.value|default:'' }}{% endif %}</textarea>
+    </div>
+
+    <fieldset>
+      <legend class="block text-xs font-semibold text-slate-700 mb-1.5">Dynamic Metadata Tag Booleans</legend>
+      <div class="grid grid-cols-2 gap-2.5 p-3 bg-slate-50 rounded-lg border border-slate-200 text-xs text-slate-700">
+        <label class="inline-flex items-center gap-2 cursor-pointer">
+          <input type="checkbox" name="has_batch_no" {% if open_modal == 'create' and doc_type_form.has_batch_no.value %}checked{% endif %} class="h-4 w-4 rounded border-slate-300">
+          <span>Batch No</span>
+        </label>
+        <label class="inline-flex items-center gap-2 cursor-pointer">
+          <input type="checkbox" name="has_country" {% if open_modal == 'create' and doc_type_form.has_country.value %}checked{% endif %} class="h-4 w-4 rounded border-slate-300">
+          <span>Country</span>
+        </label>
+        <label class="inline-flex items-center gap-2 cursor-pointer">
+          <input type="checkbox" name="has_product" {% if open_modal == 'create' and doc_type_form.has_product.value %}checked{% endif %} class="h-4 w-4 rounded border-slate-300">
+          <span>Product</span>
+        </label>
+        <label class="inline-flex items-center gap-2 cursor-pointer">
+          <input type="checkbox" name="has_packaging" {% if open_modal == 'create' and doc_type_form.has_packaging.value %}checked{% endif %} class="h-4 w-4 rounded border-slate-300">
+          <span>Packaging Variant</span>
+        </label>
+      </div>
+    </fieldset>
+
+    <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+      <button type="button" data-close-dialog="create-doctype-dialog"
+        class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer">
+        Cancel
+      </button>
+      <button type="submit"
+        class="px-4 py-2 text-xs font-semibold text-white bg-[#0f766e] hover:bg-[#0d5e57] rounded-lg cursor-pointer">
+        Save Document Type
+      </button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+
+<!-- Edit Document Type Dialog -->
+{% if perms.portal.change_documenttype %}
+<dialog id="edit-doctype-dialog" class="m-auto w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-0 shadow-xl">
+  <form id="edit-doctype-form" method="post" action="{{ edit_action }}" class="p-6 space-y-4">
+    {% csrf_token %}
+    <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+      <h2 class="text-base font-bold text-slate-900">Edit Document Type</h2>
+      <button type="button" data-close-dialog="edit-doctype-dialog"
+        class="text-slate-400 hover:text-slate-700 text-lg leading-none px-1 cursor-pointer" aria-label="Close">&times;</button>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div>
+        <label for="id_edit_dt_code" class="block text-xs font-semibold text-slate-700 mb-1">
+          Code <span class="text-red-600">*</span>
+        </label>
+        <input id="id_edit_dt_code" name="code" type="text" required maxlength="20"
+          value="{% if open_modal == 'edit' %}{{ doc_type_form.code.value|default:'' }}{% endif %}"
+          class="w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 uppercase focus:border-[#0f766e] focus:outline-none">
+        {% if open_modal == "edit" and doc_type_form.code.errors %}
+        <p class="mt-1 text-xs text-red-600">{{ doc_type_form.code.errors|join:", " }}</p>
+        {% endif %}
+      </div>
+
+      <div>
+        <label for="id_edit_dt_name" class="block text-xs font-semibold text-slate-700 mb-1">
+          Name <span class="text-red-600">*</span>
+        </label>
+        <input id="id_edit_dt_name" name="name" type="text" required maxlength="100"
+          value="{% if open_modal == 'edit' %}{{ doc_type_form.name.value|default:'' }}{% endif %}"
+          class="w-full min-h-11 rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0f766e] focus:outline-none">
+        {% if open_modal == "edit" and doc_type_form.name.errors %}
+        <p class="mt-1 text-xs text-red-600">{{ doc_type_form.name.errors|join:", " }}</p>
+        {% endif %}
+      </div>
+    </div>
+
+    <div>
+      <label for="id_edit_dt_desc" class="block text-xs font-semibold text-slate-700 mb-1">Description</label>
+      <textarea id="id_edit_dt_desc" name="description" rows="2"
+        class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0f766e] focus:outline-none">{% if open_modal == 'edit' %}{{ doc_type_form.description.value|default:'' }}{% endif %}</textarea>
+    </div>
+
+    <fieldset>
+      <legend class="block text-xs font-semibold text-slate-700 mb-1.5">Dynamic Metadata Tag Booleans</legend>
+      <div class="grid grid-cols-2 gap-2.5 p-3 bg-slate-50 rounded-lg border border-slate-200 text-xs text-slate-700">
+        <label class="inline-flex items-center gap-2 cursor-pointer">
+          <input id="id_edit_dt_batch" type="checkbox" name="has_batch_no" class="h-4 w-4 rounded border-slate-300">
+          <span>Batch No</span>
+        </label>
+        <label class="inline-flex items-center gap-2 cursor-pointer">
+          <input id="id_edit_dt_country" type="checkbox" name="has_country" class="h-4 w-4 rounded border-slate-300">
+          <span>Country</span>
+        </label>
+        <label class="inline-flex items-center gap-2 cursor-pointer">
+          <input id="id_edit_dt_product" type="checkbox" name="has_product" class="h-4 w-4 rounded border-slate-300">
+          <span>Product</span>
+        </label>
+        <label class="inline-flex items-center gap-2 cursor-pointer">
+          <input id="id_edit_dt_packaging" type="checkbox" name="has_packaging" class="h-4 w-4 rounded border-slate-300">
+          <span>Packaging Variant</span>
+        </label>
+      </div>
+    </fieldset>
+
+    <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+      <button type="button" data-close-dialog="edit-doctype-dialog"
+        class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer">
+        Cancel
+      </button>
+      <button type="submit"
+        class="px-4 py-2 text-xs font-semibold text-white bg-[#0f766e] hover:bg-[#0d5e57] rounded-lg cursor-pointer">
+        Update Document Type
+      </button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+
+<!-- Delete Document Type Dialog -->
+{% if perms.portal.delete_documenttype %}
+<dialog id="delete-doctype-dialog" class="m-auto w-full max-w-md rounded-2xl border border-slate-200 bg-white p-0 shadow-xl">
+  <form id="delete-doctype-form" method="post" action="" class="p-6 space-y-4">
+    {% csrf_token %}
+    <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+      <h2 class="text-base font-bold text-slate-900">Confirm Delete</h2>
+      <button type="button" data-close-dialog="delete-doctype-dialog"
+        class="text-slate-400 hover:text-slate-700 text-lg leading-none px-1 cursor-pointer" aria-label="Close">&times;</button>
+    </div>
+    <p class="text-sm text-slate-600">
+      Are you sure you want to delete <strong id="delete-doctype-label" class="text-slate-900"></strong>?
+    </p>
+    <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+      <button type="button" data-close-dialog="delete-doctype-dialog"
+        class="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer">
+        Cancel
+      </button>
+      <button type="submit"
+        class="px-4 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg cursor-pointer">
+        Delete
+      </button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+
+<script>
+  document.querySelectorAll("[data-open-dialog]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.getElementById(btn.getAttribute("data-open-dialog"))?.showModal();
+    });
+  });
+
+  document.querySelectorAll("[data-close-dialog]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.getElementById(btn.getAttribute("data-close-dialog"))?.close();
+    });
+  });
+
+  document.querySelectorAll("[data-edit-doctype]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const form = document.getElementById("edit-doctype-form");
+      form.action = btn.getAttribute("data-action");
+      document.getElementById("id_edit_dt_code").value = btn.getAttribute("data-code") || "";
+      document.getElementById("id_edit_dt_name").value = btn.getAttribute("data-name") || "";
+      document.getElementById("id_edit_dt_desc").value = btn.getAttribute("data-description") || "";
+      document.getElementById("id_edit_dt_batch").checked = btn.getAttribute("data-batch") === "1";
+      document.getElementById("id_edit_dt_country").checked = btn.getAttribute("data-country") === "1";
+      document.getElementById("id_edit_dt_product").checked = btn.getAttribute("data-product") === "1";
+      document.getElementById("id_edit_dt_packaging").checked = btn.getAttribute("data-packaging") === "1";
+      document.getElementById("edit-doctype-dialog")?.showModal();
+    });
+  });
+
+  document.querySelectorAll("[data-delete-doctype]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const form = document.getElementById("delete-doctype-form");
+      form.action = btn.getAttribute("data-action");
+      document.getElementById("delete-doctype-label").textContent = btn.getAttribute("data-label") || "";
+      document.getElementById("delete-doctype-dialog")?.showModal();
+    });
+  });
+
+  const reopenModal = "{{ open_modal }}";
+  if (reopenModal === "create") document.getElementById("create-doctype-dialog")?.showModal();
+  if (reopenModal === "edit") document.getElementById("edit-doctype-dialog")?.showModal();
+</script>
+{% endblock %}
