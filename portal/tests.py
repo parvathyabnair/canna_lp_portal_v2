@@ -2,6 +2,7 @@ import io
 import tempfile
 import zipfile
 
+from django.contrib.auth.models import Permission
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
@@ -392,3 +393,135 @@ class CustomerPortalViewsTests(TestCase):
         self.assertRedirects(pw_resp, reverse("profile"))
         self.customer.refresh_from_db()
         self.assertTrue(self.customer.check_password("NewStrongPassword99!"))
+
+
+class EntitiesAndCountriesTests(TestCase):
+    """Tests for LegalEntity & Country CRUD and permissions on /entities/."""
+
+    def setUp(self):
+        self.admin = User.objects.create_superuser(
+            email="admin@canna.com",
+            password="AdminPassword123!",
+        )
+        self.entity = LegalEntity.objects.create(
+            code="CANNA-CA",
+            name="CANNA Canada Corp.",
+        )
+        self.entity_alt = LegalEntity.objects.create(
+            code="CANNA-INTL",
+            name="CANNA International NV",
+        )
+        self.country = Country.objects.create(
+            code="CA",
+            name="Canada",
+            legal_entity=self.entity,
+        )
+        self.customer = User.objects.create_user(
+            email="lp@canna.com",
+            password="UserPassword123!",
+            status=User.Status.ACTIVE,
+            is_active=True,
+        )
+        self.customer.countries.set([self.country])
+
+    def test_customer_cannot_access_entities_page(self):
+        self.client.force_login(self.customer)
+        self.assertEqual(self.client.get(reverse("entities")).status_code, 403)
+
+    def test_readonly_user_can_view_but_cannot_mutate_entities(self):
+        perm_view_le = Permission.objects.get(
+            content_type__app_label="portal", codename="view_legalentity"
+        )
+        self.customer.user_permissions.add(perm_view_le)
+        self.client.force_login(self.customer)
+
+        resp = self.client.get(reverse("entities"))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "CANNA Canada Corp.")
+        self.assertNotContains(resp, "+ Add Entity")
+
+        create_resp = self.client.post(
+            reverse("entity_create"),
+            {"code": "CANNA-FR", "name": "CANNA France"},
+        )
+        self.assertEqual(create_resp.status_code, 403)
+
+    def test_admin_can_create_and_edit_legal_entity_and_country(self):
+        self.client.force_login(self.admin)
+
+        # Create entity
+        resp = self.client.post(
+            reverse("entity_create"),
+            {"code": "canna-de", "name": "CANNA Deutschland GmbH"},
+        )
+        self.assertRedirects(resp, reverse("entities"))
+        entity_de = LegalEntity.objects.get(code="CANNA-DE")
+        self.assertEqual(entity_de.name, "CANNA Deutschland GmbH")
+
+        # Duplicate code fails validation and reopens modal
+        dup = self.client.post(
+            reverse("entity_create"),
+            {"code": "CANNA-DE", "name": "Duplicate"},
+        )
+        self.assertEqual(dup.status_code, 200)
+        self.assertContains(dup, "already exists")
+
+        # Edit entity
+        edit_resp = self.client.post(
+            reverse("entity_edit", args=[entity_de.pk]),
+            {"code": "CANNA-DE", "name": "CANNA Germany GmbH"},
+        )
+        self.assertRedirects(edit_resp, reverse("entities"))
+        entity_de.refresh_from_db()
+        self.assertEqual(entity_de.name, "CANNA Germany GmbH")
+
+        # Create country
+        c_resp = self.client.post(
+            reverse("country_create"),
+            {"code": "nl", "name": "Netherlands", "legal_entity": str(self.entity_alt.pk)},
+        )
+        self.assertRedirects(c_resp, reverse("entities"))
+        nl = Country.objects.get(code="NL")
+        self.assertEqual(nl.legal_entity, self.entity_alt)
+
+        # Edit country re-syncs customer's derived legal_entities
+        c_edit = self.client.post(
+            reverse("country_edit", args=[self.country.code]),
+            {"name": "Canada Updated", "legal_entity": str(self.entity_alt.pk)},
+        )
+        self.assertRedirects(c_edit, reverse("entities"))
+        self.country.refresh_from_db()
+        self.assertEqual(self.country.name, "Canada Updated")
+        self.assertEqual(
+            list(self.customer.legal_entities.values_list("code", flat=True)),
+            ["CANNA-INTL"],
+        )
+
+    def test_delete_protected_entity_shows_error_and_unlinked_deletes(self):
+        self.client.force_login(self.admin)
+
+        # Entity with linked country cannot be deleted
+        del_protected = self.client.post(
+            reverse("entity_delete", args=[self.entity.pk]),
+            follow=True,
+        )
+        self.assertEqual(del_protected.status_code, 200)
+        self.assertContains(del_protected, "Cannot delete")
+        self.assertTrue(LegalEntity.objects.filter(pk=self.entity.pk).exists())
+
+        # Delete unlinked country and verify user legal_entities re-sync
+        del_country = self.client.post(
+            reverse("country_delete", args=[self.country.code]),
+            follow=True,
+        )
+        self.assertEqual(del_country.status_code, 200)
+        self.assertFalse(Country.objects.filter(code="CA").exists())
+        self.assertEqual(list(self.customer.legal_entities.all()), [])
+
+        # Now unlinked entity deletes cleanly
+        del_entity = self.client.post(
+            reverse("entity_delete", args=[self.entity.pk]),
+            follow=True,
+        )
+        self.assertEqual(del_entity.status_code, 200)
+        self.assertFalse(LegalEntity.objects.filter(pk=self.entity.pk).exists())

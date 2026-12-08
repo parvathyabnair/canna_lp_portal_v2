@@ -38,7 +38,7 @@
       {% if is_global %}
       <div class="px-4 pt-4 pb-3 border-b border-slate-100">
         <form method="get"
-          action="{% if active_section == 'users' %}{% url 'users' %}{% elif active_section == 'products' %}{% url 'products' %}{% elif active_section == 'documents' %}{% url 'documents' %}{% elif active_section == 'batches' %}{% url 'batches' %}{% else %}{% url 'dashboard' %}{% endif %}"
+          action="{% if active_section == 'users' %}{% url 'users' %}{% elif active_section == 'entities' %}{% url 'entities' %}{% elif active_section == 'permissions' %}{% url 'permissions_matrix' %}{% elif active_section == 'products' %}{% url 'products' %}{% elif active_section == 'documents' %}{% url 'documents' %}{% elif active_section == 'batches' %}{% url 'batches' %}{% else %}{% url 'dashboard' %}{% endif %}"
           class="space-y-2">
           {% if active_section == 'users' and status_tab %}
           <input type="hidden" name="status" value="{{ status_tab }}">
@@ -125,10 +125,10 @@
         </a>
         {% endif %}
 
-        {% if perms.portal.view_legalentity and request.user.is_staff %}
-        <a href="/admin/portal/legalentity/"
-          class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors whitespace-nowrap">
-          <svg class="w-4 h-4 shrink-0 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        {% if perms.portal.view_legalentity or perms.portal.view_country %}
+        <a href="{% url 'entities' %}" {% if active_section == "entities" %}aria-current="page"{% endif %}
+          class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'entities' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
+          <svg class="w-4 h-4 shrink-0 {% if active_section == 'entities' %}text-[#0f766e]{% else %}text-slate-400{% endif %}" viewBox="0 0 24 24" fill="none" stroke="currentColor"
             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z" />
             <path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2" />
@@ -155,6 +155,19 @@
             <path d="M16 3.13a4 4 0 0 1 0 7.75" />
           </svg>
           <span class="truncate">Users &amp; Approvals</span>
+        </a>
+        {% endif %}
+
+        {% if request.user.is_superuser or perms.auth.view_group %}
+        <a href="{% url 'permissions_matrix' %}" {% if active_section == "permissions" %}aria-current="page"{% endif %}
+          class="w-full flex items-center gap-3 px-3 py-2.5 text-sm font-medium rounded-lg transition-colors whitespace-nowrap {% if active_section == 'permissions' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50{% endif %}">
+          <svg
+            class="w-4 h-4 shrink-0 {% if active_section == 'permissions' %}text-[#0f766e]{% else %}text-slate-400{% endif %}"
+            viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+            stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+          </svg>
+          <span class="truncate">Permissions</span>
         </a>
         {% endif %}
 
@@ -227,11 +240,24 @@
                 class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'batches' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Batches</a>
             </li>
             {% endif %}
+            {% if perms.portal.view_legalentity or perms.portal.view_country %}
+            <li>
+              <a href="{% url 'entities' %}" {% if active_section == 'entities' %}aria-current="page"{% endif %}
+                class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'entities' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Entities
+                &amp; Countries</a>
+            </li>
+            {% endif %}
             {% if perms.portal.view_user %}
             <li>
               <a href="{% url 'users' %}" {% if active_section == 'users' %}aria-current="page"{% endif %}
                 class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'users' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Users
                 &amp; Approvals</a>
+            </li>
+            {% endif %}
+            {% if request.user.is_superuser or perms.auth.view_group %}
+            <li>
+              <a href="{% url 'permissions_matrix' %}" {% if active_section == 'permissions' %}aria-current="page"{% endif %}
+                class="block px-3 py-2 rounded-lg text-sm font-medium {% if active_section == 'permissions' %}bg-teal-50 text-[#0f766e]{% else %}text-slate-700 hover:bg-slate-50{% endif %}">Permissions</a>
             </li>
             {% endif %}
             <li>
@@ -247,7 +273,7 @@
           <!-- Search Bar -->
           <search class="relative flex-1 max-w-xl">
             <form method="get"
-              action="{% if active_section == 'users' %}{% url 'users' %}{% elif active_section == 'products' %}{% url 'products' %}{% elif active_section == 'documents' %}{% url 'documents' %}{% elif active_section == 'batches' %}{% url 'batches' %}{% elif show_customer_overview %}{% url 'products' %}{% else %}{% url 'dashboard' %}{% endif %}"
+              action="{% if active_section == 'users' %}{% url 'users' %}{% elif active_section == 'entities' %}{% url 'entities' %}{% elif active_section == 'products' %}{% url 'products' %}{% elif active_section == 'documents' %}{% url 'documents' %}{% elif active_section == 'batches' %}{% url 'batches' %}{% elif show_customer_overview %}{% url 'products' %}{% else %}{% url 'dashboard' %}{% endif %}"
               class="relative">
               {% if selected_entity_id != "all" %}
               <input type="hidden" name="entity" value="{{ selected_entity_id }}">
@@ -262,7 +288,7 @@
                 <path d="m21 21-4.3-4.3" />
               </svg>
               <input id="id_global_search" name="q" type="search" value="{{ request.GET.q|default:'' }}"
-                placeholder="{% if active_section == 'batches' %}Enter exact Batch / Lot Number (e.g., CA-24118)...{% elif active_section == 'documents' %}Search published documents by title or product...{% elif active_section == 'products' or show_customer_overview %}Search products by name or code...{% else %}Search pending users or batch filenames...{% endif %}"
+                placeholder="{% if active_section == 'batches' %}Enter exact Batch / Lot Number (e.g., CA-24118)...{% elif active_section == 'documents' %}Search published documents by title or product...{% elif active_section == 'entities' %}Search legal entities or countries...{% elif active_section == 'products' or show_customer_overview %}Search products by name or code...{% else %}Search pending users or batch filenames...{% endif %}"
                 class="w-full pl-10 pr-10 py-2 text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-[#0f766e]">
               <span
                 class="hidden sm:inline-block absolute right-3 top-1/2 -translate-y-1/2 px-1.5 py-0.5 text-[11px] font-mono text-slate-400 bg-white border border-slate-200 rounded">/</span>

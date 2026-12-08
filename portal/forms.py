@@ -3,7 +3,7 @@ from django.contrib.auth import authenticate
 from django.contrib.auth.models import Group, Permission
 from django.utils.translation import gettext_lazy as _
 
-from .models import Country, User
+from .models import Country, LegalEntity, User
 
 
 _BASE_INPUT_CLASS = (
@@ -389,6 +389,154 @@ class CustomerPasswordChangeForm(forms.Form):
                 _("New password and confirmation do not match."),
             )
         return cleaned
+
+
+class LegalEntityForm(forms.Form):
+    """Create or update a regional CANNA LegalEntity."""
+
+    code = forms.CharField(
+        label=_("Entity Code"),
+        max_length=50,
+        required=True,
+        widget=forms.TextInput(attrs={"placeholder": "e.g., CANNA-CA"}),
+    )
+    name = forms.CharField(
+        label=_("Legal Entity Name"),
+        max_length=150,
+        required=True,
+        widget=forms.TextInput(attrs={"placeholder": "e.g., CANNA Canada Corp."}),
+    )
+
+    def __init__(self, *args, instance=None, **kwargs):
+        self.instance = instance
+        super().__init__(*args, **kwargs)
+        _apply_input_classes(self)
+
+    def clean_code(self):
+        code = self.cleaned_data["code"].strip().upper()
+        qs = LegalEntity.objects.filter(code__iexact=code)
+        if self.instance is not None:
+            qs = qs.exclude(pk=self.instance.pk)
+        if qs.exists():
+            raise forms.ValidationError(
+                _("A legal entity with code '%(code)s' already exists."),
+                params={"code": code},
+            )
+        return code
+
+    def clean_name(self):
+        return self.cleaned_data["name"].strip()
+
+
+class GroupCreateForm(forms.Form):
+    """Superuser-only form to create a new Django Group role template."""
+
+    name = forms.CharField(
+        label=_("Group Name"),
+        max_length=150,
+        required=True,
+        widget=forms.TextInput(attrs={"placeholder": "e.g., Regional Auditor"}),
+    )
+    copy_from = forms.ModelChoiceField(
+        label=_("Copy initial permissions from (optional)"),
+        queryset=Group.objects.order_by("name"),
+        required=False,
+        empty_label=_("— Start with empty permissions —"),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _apply_input_classes(self, extra_classes={"copy_from": "bg-white"})
+
+    def clean_name(self):
+        name = self.cleaned_data["name"].strip()
+        if Group.objects.filter(name__iexact=name).exists():
+            raise forms.ValidationError(
+                _("A group named '%(name)s' already exists."),
+                params={"name": name},
+            )
+        return name
+
+
+
+class CountryForm(forms.Form):
+    """Create or update an operating Country and its governing LegalEntity."""
+
+    code = forms.CharField(
+        label=_("ISO-2 Code"),
+        min_length=2,
+        max_length=2,
+        required=True,
+        widget=forms.TextInput(attrs={"placeholder": "e.g., CA", "maxlength": "2"}),
+    )
+    name = forms.CharField(
+        label=_("Country Name"),
+        max_length=100,
+        required=True,
+        widget=forms.TextInput(attrs={"placeholder": "e.g., Canada"}),
+    )
+    legal_entity = forms.ModelChoiceField(
+        label=_("Governing Legal Entity"),
+        queryset=LegalEntity.objects.order_by("name"),
+        required=True,
+        empty_label=_("Select governing legal entity"),
+    )
+
+    def __init__(self, *args, instance=None, **kwargs):
+        self.instance = instance
+        super().__init__(*args, **kwargs)
+        if self.instance is not None:
+            self.fields["code"].required = False
+            self.fields["code"].widget.attrs["readonly"] = True
+        _apply_input_classes(self, extra_classes={"legal_entity": "bg-white"})
+
+    def clean_code(self):
+        if self.instance is not None:
+            return self.instance.code
+        code = self.cleaned_data["code"].strip().upper()
+        if len(code) != 2 or not code.isalpha():
+            raise forms.ValidationError(_("Enter a 2-letter ISO country code (e.g., CA)."))
+        if Country.objects.filter(code__iexact=code).exists():
+            raise forms.ValidationError(
+                _("Country code '%(code)s' already exists."),
+                params={"code": code},
+            )
+        return code
+
+    def clean_name(self):
+        return self.cleaned_data["name"].strip()
+
+
+class GroupCreateForm(forms.Form):
+    """Superuser-only form to create a new Django Group role template."""
+
+    name = forms.CharField(
+        label=_("Group Name"),
+        max_length=150,
+        required=True,
+        widget=forms.TextInput(attrs={"placeholder": "e.g., Regional Auditor"}),
+    )
+    copy_from = forms.ModelChoiceField(
+        label=_("Copy initial permissions from (optional)"),
+        queryset=Group.objects.order_by("name"),
+        required=False,
+        empty_label=_("— Start with empty permissions —"),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        _apply_input_classes(self, extra_classes={"copy_from": "bg-white"})
+
+    def clean_name(self):
+        name = self.cleaned_data["name"].strip()
+        if Group.objects.filter(name__iexact=name).exists():
+            raise forms.ValidationError(
+                _("A group named '%(name)s' already exists."),
+                params={"name": name},
+            )
+        return name
+
+
 
 
 
