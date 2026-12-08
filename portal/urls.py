@@ -1,0 +1,72 @@
+from django.urls import path
+
+from . import views
+
+urlpatterns = [
+    path("", views.dashboard_view, name="home"),
+    path("dashboard/", views.dashboard_view, name="dashboard"),
+    path("products/", views.products_view, name="products"),
+    path("products/<uuid:product_id>/", views.product_detail_view, name="product_detail"),
+    path("documents/", views.documents_view, name="documents"),
+    path(
+        "documents/<uuid:doc_id>/preview/",
+        views.document_file_view,
+        {"download": False},
+        name="document_preview",
+    ),
+    path(
+        "documents/<uuid:doc_id>/download/",
+        views.document_file_view,
+        {"download": True},
+        name="document_download",
+    ),
+    path("documents/download-zip/", views.documents_zip_view, name="documents_zip"),
+    path("batches/", views.batches_view, name="batches"),
+    path(
+        "batches/<uuid:batch_id>/preview/",
+        views.batch_certificate_view,
+        {"download": False},
+        name="batch_certificate_preview",
+    ),
+    path(
+        "batches/<uuid:batch_id>/download/",
+        views.batch_certificate_view,
+        {"download": True},
+        name="batch_certificate_download",
+    ),
+    path("profile/", views.profile_view, name="profile"),
+    path("entities/", views.entities_view, name="entities"),
+    path("entities/create/", views.entity_create_view, name="entity_create"),
+    path("entities/<uuid:entity_id>/edit/", views.entity_edit_view, name="entity_edit"),
+    path("entities/<uuid:entity_id>/delete/", views.entity_delete_view, name="entity_delete"),
+    path("countries/create/", views.country_create_view, name="country_create"),
+    path("countries/<str:country_code>/edit/", views.country_edit_view, name="country_edit"),
+    path("countries/<str:country_code>/delete/", views.country_delete_view, name="country_delete"),
+    path("permissions/", views.permissions_matrix_view, name="permissions_matrix"),
+    path(
+        "permissions/<int:group_id>/save/",
+        views.permissions_matrix_save_view,
+        name="permissions_matrix_save",
+    ),
+    path("permissions/groups/create/", views.group_create_view, name="group_create"),
+    path("users/", views.users_view, name="users"),
+    path("users/invite/", views.invite_user_view, name="invite_user"),
+    path("users/create/", views.create_user_view, name="create_user"),
+    path("users/<uuid:user_id>/edit/", views.user_edit_view, name="user_edit"),
+    path("users/<uuid:user_id>/approve/", views.user_approve_view, name="user_approve"),
+    path("users/<uuid:user_id>/reject/", views.user_reject_view, name="user_reject"),
+    path(
+        "users/<uuid:user_id>/toggle-status/",
+        views.user_toggle_status_view,
+        name="user_toggle_status",
+    ),
+    path(
+        "users/<uuid:user_id>/resend-invite/",
+        views.user_resend_invite_view,
+        name="user_resend_invite",
+    ),
+    path("invite/<uidb64>/<token>/", views.accept_invite_view, name="accept_invite"),
+    path("login/", views.login_view, name="login"),
+    path("signup/", views.signup_view, name="signup"),
+    path("logout/", views.logout_view, name="logout"),
+]

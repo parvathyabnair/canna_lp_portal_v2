@@ -1,0 +1,348 @@
+{% extends "portal/app_base.html" %}
+
+{% block title %}Dashboard — CANNA LP Portal{% endblock %}
+
+{% block content %}
+<div class="space-y-8">
+  <!-- Greeting Header -->
+  <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+    <div>
+      <h1 class="text-2xl font-bold text-slate-900 tracking-tight">
+        {{ role_greeting }}
+      </h1>
+      <p class="text-sm text-slate-500 mt-1">
+        {% if show_customer_overview %}
+        Access country-approved CANNA products, regulatory documents, and batch quality certificates.
+        {% else %}
+        Operational overview of pending compliance tasks, batch ingestion queue, and recent actions.
+        {% endif %}
+      </p>
+    </div>
+
+    {% if unpublished_docs_count > 0 %}
+    <div class="flex items-center gap-2.5 shrink-0">
+      {% if request.user.is_staff %}
+      <a href="/admin/portal/document/?status__exact=pending_review"
+        class="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 rounded-lg transition-colors whitespace-nowrap">
+        <svg class="w-4 h-4 text-amber-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+          aria-hidden="true">
+          <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" />
+          <path d="M12 9v4" />
+          <path d="M12 17h.01" />
+        </svg>
+        <span class="tabular-nums">{{ unpublished_docs_count }}</span> unpublished documents
+      </a>
+      {% else %}
+      <span
+        class="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded-lg whitespace-nowrap">
+        <span class="tabular-nums">{{ unpublished_docs_count }}</span> unpublished documents
+      </span>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+
+  {% if show_customer_overview %}
+  <div class="space-y-6">
+    <!-- Customer Quick Overview Cards -->
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div class="bg-white rounded-xl border border-slate-200 p-5">
+        <div class="text-xs font-semibold uppercase tracking-wider text-slate-400">Assigned Scope</div>
+        <div class="mt-2 text-base font-bold text-slate-900">
+          {% for c in user_countries %}{{ c.name }} ({{ c.code }}){% if not forloop.last %}, {% endif %}{% empty %}No country assigned{% endfor %}
+        </div>
+        <div class="mt-1 text-xs text-slate-500">
+          {% for le in user_entities %}{{ le.name }}{% if not forloop.last %}, {% endif %}{% empty %}Contact your CANNA BU team to map countries{% endfor %}
+        </div>
+      </div>
+
+      {% if can_view_products %}
+      <a href="{% url 'products' %}" class="bg-white rounded-xl border border-slate-200 p-5 hover:border-[#0f766e] transition-colors block">
+        <div class="text-xs font-semibold uppercase tracking-wider text-slate-400">Products Catalog</div>
+        <div class="mt-2 text-2xl font-bold text-slate-900 tabular-nums">{{ customer_products_count }}</div>
+        <div class="mt-1 text-xs font-semibold text-[#0f766e]">Browse available formulations →</div>
+      </a>
+      {% endif %}
+
+      {% if can_view_documents %}
+      <a href="{% url 'documents' %}" class="bg-white rounded-xl border border-slate-200 p-5 hover:border-[#0f766e] transition-colors block">
+        <div class="text-xs font-semibold uppercase tracking-wider text-slate-400">Published Documents</div>
+        <div class="mt-2 text-2xl font-bold text-slate-900 tabular-nums">{{ customer_documents_count }}</div>
+        <div class="mt-1 text-xs font-semibold text-[#0f766e]">Open regulatory PDFs &amp; ZIP download →</div>
+      </a>
+      {% endif %}
+    </div>
+
+    {% if can_view_batches %}
+    <!-- Quick Batch QCC Lookup -->
+    <section class="bg-white rounded-xl border border-slate-200 p-6">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+        <div>
+          <h2 class="text-base font-semibold text-slate-900">Batch QCC Certificate Search</h2>
+          <p class="text-xs text-slate-500 mt-0.5">
+            Enter the exact Batch / Lot Number printed on your CANNA container to retrieve its Quality Control Certificate PDF.
+          </p>
+        </div>
+        <a href="{% url 'batches' %}" class="text-xs font-semibold text-[#0f766e] hover:text-[#0d9488] whitespace-nowrap">
+          Open Batches Tab →
+        </a>
+      </div>
+      <form method="get" action="{% url 'batches' %}" class="flex flex-col sm:flex-row gap-2.5">
+        <label for="id_dashboard_batch" class="sr-only">Batch or Lot Number</label>
+        <input id="id_dashboard_batch" name="batch" type="text" required
+          placeholder="Enter exact Batch / Lot Number (e.g., CA-24118)"
+          class="flex-1 min-h-11 rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-900 focus:border-[#0f766e] focus:outline-none">
+        <button type="submit"
+          class="min-h-11 px-5 py-2 rounded-lg bg-[#0f766e] hover:bg-[#0d5e57] text-sm font-semibold text-white cursor-pointer shrink-0">
+          Search QCC
+        </button>
+      </form>
+    </section>
+    {% endif %}
+
+    {% if can_view_documents %}
+    <!-- Latest Published Regulatory Documents -->
+    <section class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+      <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
+        <h2 class="text-base font-semibold text-slate-900">Recently Published Documents</h2>
+        <a href="{% url 'documents' %}" class="text-xs font-semibold text-[#0f766e] hover:text-[#0d9488] whitespace-nowrap">
+          View All Documents →
+        </a>
+      </div>
+      {% if not recent_published_docs %}
+      <div class="px-6 py-8 text-sm text-slate-500 text-center">
+        No published regulatory documents are available for your assigned countries yet.
+      </div>
+      {% else %}
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
+              <th scope="col" class="py-3 px-6">Document</th>
+              <th scope="col" class="py-3 px-4">Type</th>
+              <th scope="col" class="py-3 px-4">Product / Variant</th>
+              <th scope="col" class="py-3 px-4">Country</th>
+              <th scope="col" class="py-3 px-6 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100 text-sm">
+            {% for doc in recent_published_docs %}
+            <tr class="hover:bg-slate-50/80 transition-colors">
+              <td class="py-3 px-6 font-medium text-slate-900">{{ doc.title }}</td>
+              <td class="py-3 px-4">
+                <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-slate-100 text-slate-700">
+                  {{ doc.doc_type.code }}
+                </span>
+              </td>
+              <td class="py-3 px-4 text-xs text-slate-600">
+                {% if doc.product %}{{ doc.product.name }}{% endif %}{% if doc.package %} · {{ doc.package.name }}{% endif %}
+                {% if not doc.product and not doc.package %}General{% endif %}
+              </td>
+              <td class="py-3 px-4 text-xs text-slate-600">
+                {% if doc.country %}{{ doc.country.name }} ({{ doc.country.code }}){% else %}All entity countries{% endif %}
+              </td>
+              <td class="py-3 px-6 text-right whitespace-nowrap space-x-3 text-xs font-semibold">
+                <a href="{% url 'document_preview' doc.pk %}" target="_blank" rel="noopener"
+                  class="text-[#0f766e] hover:underline">Preview</a>
+                <a href="{% url 'document_download' doc.pk %}"
+                  class="text-slate-700 hover:underline">Download</a>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endif %}
+    </section>
+    {% endif %}
+  </div>
+  {% else %}
+
+  <div class="space-y-6">
+    <!-- Pending LP Approvals (Global Admin & BU User only) -->
+    {% if can_review_approvals %}
+    <section class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+      <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
+        <div class="flex items-center gap-2.5">
+          <svg class="w-4 h-4 text-[#0f766e]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            aria-hidden="true">
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+            <circle cx="9" cy="7" r="4" />
+            <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+            <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+          </svg>
+          <h2 id="pending-approvals-heading" class="text-base font-semibold text-slate-900">
+            Pending LP Approvals
+          </h2>
+          <span class="text-xs font-mono tabular-nums text-slate-500">
+            · {{ pending_approvals|length }} awaiting review
+          </span>
+        </div>
+        {% if perms.portal.view_user %}
+        <a href="{% url 'users' %}?status=pending_approval"
+          class="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0f766e] hover:text-[#0d9488] whitespace-nowrap">
+          Open Users &amp; Approvals →
+        </a>
+        {% endif %}
+      </div>
+
+      {% if not pending_approvals %}
+      <div class="px-6 py-8 text-sm text-slate-500 text-center">
+        No pending LP registration requests in the current scope.
+      </div>
+      {% else %}
+      <div tabindex="0" role="region" aria-labelledby="pending-approvals-heading" class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
+              <th scope="col" class="py-3 px-6">Applicant</th>
+              <th scope="col" class="py-3 px-4">Countries</th>
+              <th scope="col" class="py-3 px-4">Legal Entities</th>
+              <th scope="col" class="py-3 px-6 text-right">Submitted</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100 text-sm">
+            {% for u in pending_approvals %}
+            <tr class="hover:bg-slate-50/80 transition-colors">
+              <td class="py-3 px-6 text-slate-900">
+                <div class="font-medium">
+                  {{ u.get_full_name|default:u.company_name|default:u.email }}
+                </div>
+                <div class="text-xs font-mono text-slate-400">{{ u.email }}</div>
+              </td>
+              <td class="py-3 px-4 text-slate-700">
+                {% for c in u.countries.all %}{{ c.name }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}
+              </td>
+              <td class="py-3 px-4 text-xs text-slate-600">
+                {% for le in u.legal_entities.all %}{{ le.name }}{% if not forloop.last %}, {% endif %}{% empty %}Unassigned{% endfor %}
+              </td>
+              <td class="py-3 px-6 text-right text-xs font-mono tabular-nums text-slate-500">
+                {{ u.created_at|date:"M d, Y H:i" }}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endif %}
+    </section>
+    {% endif %}
+
+    <div class="grid grid-cols-1 {% if can_view_batch_queue and can_view_activity %}lg:grid-cols-2{% endif %} gap-6">
+      {% if can_view_batch_queue %}
+      <!-- Recent Batch Queue -->
+      <section class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+        <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
+          <div class="flex items-center gap-2.5">
+            <svg class="w-4 h-4 text-[#0f766e]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              aria-hidden="true">
+              <path
+                d="M10 2v7.527a2 2 0 0 1-.211.896L4.72 20.55a1 1 0 0 0 .9 1.45h12.76a1 1 0 0 0 .9-1.45l-5.069-10.127A2 2 0 0 1 14 9.527V2" />
+              <path d="M8.5 2h7" />
+              <path d="M7 16h10" />
+            </svg>
+            <h2 id="batch-queue-heading" class="text-base font-semibold text-slate-900">
+              Recent Batch Queue
+            </h2>
+          </div>
+          {% if request.user.is_staff %}
+          <a href="/admin/portal/batchuploadqueue/"
+            class="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0f766e] hover:text-[#0d9488] whitespace-nowrap">
+            View Queue →
+          </a>
+          {% endif %}
+        </div>
+
+        {% if not recent_batch_queue %}
+        <div class="px-6 py-8 text-sm text-slate-500 text-center">
+          No recent batch upload items in queue.
+        </div>
+        {% else %}
+        <div tabindex="0" role="region" aria-labelledby="batch-queue-heading" class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
+                <th scope="col" class="py-3 px-6">Filename</th>
+                <th scope="col" class="py-3 px-3">Batch No.</th>
+                <th scope="col" class="py-3 px-3">Product</th>
+                <th scope="col" class="py-3 px-6 text-right">Status</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100 text-sm">
+              {% for item in recent_batch_queue %}
+              <tr class="hover:bg-slate-50/80 transition-colors">
+                <td class="py-3 px-6">
+                  <div class="font-medium text-slate-900 truncate max-w-[200px]">
+                    {{ item.filename }}
+                  </div>
+                  <div class="text-xs text-slate-500">
+                    {% if item.doc_type %}{{ item.doc_type.code }}{% else %}—{% endif %}
+                  </div>
+                </td>
+                <td class="py-3 px-3 font-mono text-xs tabular-nums text-slate-700">
+                  {{ item.extracted_batch_number|default:"—" }}
+                </td>
+                <td class="py-3 px-3 text-xs text-slate-600">
+                  {% if item.matched_product %}{{ item.matched_product.name }}{% else %}Unmatched{% endif %}
+                </td>
+                <td class="py-3 px-6 text-right text-xs font-semibold">
+                  {% if item.status == "processed" %}
+                  <span class="text-emerald-700">Processed</span>
+                  {% elif item.status == "parsed" %}
+                  <span class="text-teal-700">Parsed</span>
+                  {% elif item.status == "pending" %}
+                  <span class="text-amber-700">Pending</span>
+                  {% else %}
+                  <span class="text-red-700" {% if item.failure_reason %}title="{{ item.failure_reason }}" {% endif %}>
+                    Failed
+                  </span>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% endif %}
+      </section>
+      {% endif %}
+
+      <!-- Recent Activity Log -->
+      {% if can_view_activity %}
+      <section class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+        <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
+          <div class="flex items-center gap-2.5">
+            <svg class="w-4 h-4 text-[#0f766e]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+              aria-hidden="true">
+              <circle cx="12" cy="12" r="10" />
+              <polyline points="12 6 12 12 16 14" />
+            </svg>
+            <h2 class="text-base font-semibold text-slate-900">Recent Activity</h2>
+          </div>
+        </div>
+
+        {% if not recent_activity %}
+        <div class="px-6 py-8 text-sm text-slate-500 text-center">
+          No activity recorded yet.
+        </div>
+        {% else %}
+        <div class="divide-y divide-slate-100">
+          {% for entry in recent_activity %}
+          <div class="px-6 py-3.5 hover:bg-slate-50/70 transition-colors">
+            <div class="text-sm font-medium text-slate-900">{{ entry.details }}</div>
+            <div class="mt-1 flex items-center gap-2 text-xs text-slate-500">
+              <span>{{ entry.user_name }}</span>
+              <span aria-hidden="true">·</span>
+              <span class="font-mono tabular-nums">{{ entry.timestamp|date:"M d, Y H:i" }}</span>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        {% endif %}
+      </section>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,3 +1,21 @@
 @import "tailwindcss";
 @source "../../portal/templates/**/*.html";
 @source "../../portal/forms.py";
+
+input[type="checkbox"] {
+  accent-color: #00a09d;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background: rgb(15 23 42 / 0.5);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}

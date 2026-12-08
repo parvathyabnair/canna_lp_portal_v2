@@ -1,0 +1,42 @@
+{% extends "portal/base.html" %}
+
+{% block title %}Home — CANNA LP Portal{% endblock %}
+{% block heading %}Welcome{% endblock %}
+{% block subheading %}
+<p class="mt-1 text-sm text-slate-600">Signed in as <strong>{{ request.user.email }}</strong></p>
+{% endblock %}
+
+{% block content %}
+<div class="space-y-3 text-sm text-slate-700">
+  <div class="rounded-lg border border-teal-200 bg-teal-50 p-3 space-y-1">
+    <p><span class="font-medium">Status:</span> {{ request.user.get_status_display }}</p>
+    <p>
+      <span class="font-medium">Countries:</span>
+      {% for country in request.user.countries.all %}{{ country.code }}{% if not forloop.last %}, {% endif %}{% empty %}None{% endfor %}
+    </p>
+    <p>
+      <span class="font-medium">Legal Entities:</span>
+      {% for entity in request.user.legal_entities.all %}{{ entity.name }}{% if not forloop.last %}, {% endif %}{% empty %}None{% endfor %}
+    </p>
+  </div>
+
+  {% if request.user.is_staff %}
+    <a
+      href="{% url 'admin:index' %}"
+      class="flex w-full min-h-12 items-center justify-center rounded-lg border border-[#00a09d] px-4 py-2 text-sm font-semibold text-[#016b67] hover:bg-teal-50"
+    >
+      Open Django Admin
+    </a>
+  {% endif %}
+
+  <form method="post" action="{% url 'logout' %}">
+    {% csrf_token %}
+    <button
+      type="submit"
+      class="w-full min-h-12 rounded-lg bg-[#00a09d] px-4 py-2.5 text-base font-semibold text-white hover:bg-[#016b67] cursor-pointer"
+    >
+      Sign out
+    </button>
+  </form>
+</div>
+{% endblock %}

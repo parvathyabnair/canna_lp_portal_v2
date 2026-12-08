@@ -1,0 +1,141 @@
+{% extends "portal/app_base.html" %}
+
+{% block title %}My Profile — CANNA LP Portal{% endblock %}
+
+{% block content %}
+<div class="space-y-6 max-w-4xl">
+  <div>
+    <h1 class="text-2xl font-bold text-slate-900 tracking-tight">My Profile</h1>
+    <p class="text-sm text-slate-500 mt-1">
+      Review your assigned operating scope, update your contact information, or change your password.
+    </p>
+  </div>
+
+  <!-- Account Scope Summary -->
+  <section class="bg-white rounded-xl border border-slate-200 p-6">
+    <h2 class="text-base font-semibold text-slate-900 mb-4">Account &amp; Scope</h2>
+    <dl class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
+      <div>
+        <dt class="text-xs font-semibold uppercase tracking-wider text-slate-400">Work Email</dt>
+        <dd class="mt-1 font-medium text-slate-900">{{ request.user.email }}</dd>
+      </div>
+      <div>
+        <dt class="text-xs font-semibold uppercase tracking-wider text-slate-400">Account Status &amp; Role</dt>
+        <dd class="mt-1 font-medium text-slate-900">{{ request.user.get_status_display }} · {{ role_label }}</dd>
+      </div>
+      <div>
+        <dt class="text-xs font-semibold uppercase tracking-wider text-slate-400">Assigned Countries</dt>
+        <dd class="mt-1 text-slate-700">
+          {% for c in user_countries %}{{ c.name }} ({{ c.code }}){% if not forloop.last %}, {% endif %}{% empty %}None assigned{% endfor %}
+        </dd>
+      </div>
+      <div>
+        <dt class="text-xs font-semibold uppercase tracking-wider text-slate-400">Governing Legal Entities</dt>
+        <dd class="mt-1 text-slate-700">
+          {% for le in user_entities %}{{ le.name }}{% if not forloop.last %}, {% endif %}{% empty %}None{% endfor %}
+        </dd>
+      </div>
+    </dl>
+  </section>
+
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <!-- Contact Details Form -->
+    <section class="bg-white rounded-xl border border-slate-200 p-6">
+      <h2 class="text-base font-semibold text-slate-900 mb-4">Contact Information</h2>
+      <form method="post" action="{% url 'profile' %}" class="space-y-4">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="update_profile">
+
+        <div>
+          <label for="{{ profile_form.first_name.id_for_label }}" class="block text-sm font-medium text-slate-700 mb-1">
+            {{ profile_form.first_name.label }} <span aria-hidden="true" class="text-red-600">*</span>
+          </label>
+          {{ profile_form.first_name }}
+          {% if profile_form.first_name.errors %}
+          <p id="id_first_name_error" class="mt-1 text-xs text-red-600">{{ profile_form.first_name.errors|join:", " }}</p>
+          {% endif %}
+        </div>
+
+        <div>
+          <label for="{{ profile_form.last_name.id_for_label }}" class="block text-sm font-medium text-slate-700 mb-1">
+            {{ profile_form.last_name.label }} <span aria-hidden="true" class="text-red-600">*</span>
+          </label>
+          {{ profile_form.last_name }}
+          {% if profile_form.last_name.errors %}
+          <p id="id_last_name_error" class="mt-1 text-xs text-red-600">{{ profile_form.last_name.errors|join:", " }}</p>
+          {% endif %}
+        </div>
+
+        <div>
+          <label for="{{ profile_form.phone.id_for_label }}" class="block text-sm font-medium text-slate-700 mb-1">
+            {{ profile_form.phone.label }}
+          </label>
+          {{ profile_form.phone }}
+          {% if profile_form.phone.errors %}
+          <p id="id_phone_error" class="mt-1 text-xs text-red-600">{{ profile_form.phone.errors|join:", " }}</p>
+          {% endif %}
+        </div>
+
+        <div>
+          <label for="{{ profile_form.company_name.id_for_label }}" class="block text-sm font-medium text-slate-700 mb-1">
+            {{ profile_form.company_name.label }}
+          </label>
+          {{ profile_form.company_name }}
+          {% if profile_form.company_name.errors %}
+          <p id="id_company_name_error" class="mt-1 text-xs text-red-600">{{ profile_form.company_name.errors|join:", " }}</p>
+          {% endif %}
+        </div>
+
+        <button type="submit"
+          class="min-h-11 px-5 py-2 rounded-lg bg-[#0f766e] hover:bg-[#0d5e57] text-sm font-semibold text-white cursor-pointer">
+          Save Contact Info
+        </button>
+      </form>
+    </section>
+
+    <!-- Change Password Form -->
+    <section class="bg-white rounded-xl border border-slate-200 p-6">
+      <h2 class="text-base font-semibold text-slate-900 mb-4">Change Password</h2>
+      <form method="post" action="{% url 'profile' %}" class="space-y-4">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="change_password">
+
+        <div>
+          <label for="{{ password_form.current_password.id_for_label }}" class="block text-sm font-medium text-slate-700 mb-1">
+            {{ password_form.current_password.label }} <span aria-hidden="true" class="text-red-600">*</span>
+          </label>
+          {{ password_form.current_password }}
+          {% if password_form.current_password.errors %}
+          <p id="id_current_password_error" class="mt-1 text-xs text-red-600">{{ password_form.current_password.errors|join:", " }}</p>
+          {% endif %}
+        </div>
+
+        <div>
+          <label for="{{ password_form.new_password.id_for_label }}" class="block text-sm font-medium text-slate-700 mb-1">
+            {{ password_form.new_password.label }} <span aria-hidden="true" class="text-red-600">*</span>
+          </label>
+          {{ password_form.new_password }}
+          {% if password_form.new_password.errors %}
+          <p id="id_new_password_error" class="mt-1 text-xs text-red-600">{{ password_form.new_password.errors|join:", " }}</p>
+          {% endif %}
+        </div>
+
+        <div>
+          <label for="{{ password_form.confirm_password.id_for_label }}" class="block text-sm font-medium text-slate-700 mb-1">
+            {{ password_form.confirm_password.label }} <span aria-hidden="true" class="text-red-600">*</span>
+          </label>
+          {{ password_form.confirm_password }}
+          {% if password_form.confirm_password.errors %}
+          <p id="id_confirm_password_error" class="mt-1 text-xs text-red-600">{{ password_form.confirm_password.errors|join:", " }}</p>
+          {% endif %}
+        </div>
+
+        <button type="submit"
+          class="min-h-11 px-5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-sm font-semibold text-white cursor-pointer">
+          Update Password
+        </button>
+      </form>
+    </section>
+  </div>
+</div>
+{% endblock %}

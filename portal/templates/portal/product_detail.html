@@ -1,0 +1,138 @@
+{% extends "portal/app_base.html" %}
+
+{% block title %}{{ product.name }} — CANNA LP Portal{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+  <div>
+    <a href="{% url 'products' %}"
+      class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-[#0f766e]">
+      <span aria-hidden="true">&larr;</span>
+      <span>Back to Products</span>
+    </a>
+  </div>
+
+  <!-- Product Overview Card -->
+  <section class="bg-white rounded-xl border border-slate-200 p-6">
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div class="lg:col-span-5">
+        <div class="aspect-[4/3] rounded-xl overflow-hidden bg-slate-100 border border-slate-200">
+          {% if product.image %}
+          <img src="{{ product.image.url }}" alt="{{ product.name }}" class="w-full h-full object-cover">
+          {% else %}
+          <div class="w-full h-full flex items-center justify-center bg-gradient-to-br from-teal-50 to-slate-100 text-[#0f766e]">
+            <svg class="w-16 h-16 opacity-60" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+              <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z" />
+              <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" />
+            </svg>
+          </div>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="lg:col-span-7 space-y-4">
+        <div>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <span class="font-semibold text-[#0f766e]">{{ product.category.name }}</span>
+            <span aria-hidden="true" class="text-slate-300">·</span>
+            <span class="font-mono text-slate-500">{{ product.product_code }}</span>
+          </div>
+          <div class="mt-1 text-xs text-slate-500">
+            Legal Entities:
+            {% for le in product_entities %}{{ le.name }}{% if not forloop.last %}, {% endif %}{% empty %}—{% endfor %}
+          </div>
+          <h1 class="mt-2 text-2xl font-bold text-slate-900 tracking-tight">{{ product.name }}</h1>
+        </div>
+
+        {% if product.description or product.short_description %}
+        <div class="text-sm text-slate-700 leading-relaxed whitespace-pre-line">
+          {{ product.description|default:product.short_description }}
+        </div>
+        {% endif %}
+
+        {% if product.usage_instructions %}
+        <div class="rounded-lg border border-slate-200 bg-slate-50 p-4">
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-500">Usage Instructions</h2>
+          <p class="mt-1.5 text-sm text-slate-800 leading-relaxed whitespace-pre-line">{{ product.usage_instructions }}</p>
+        </div>
+        {% endif %}
+
+        <div>
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-500">Assigned Packaging Variants</h2>
+          <div class="mt-2 flex flex-wrap gap-2">
+            {% for pkg in packaging_variants %}
+            <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800">
+              <span>{{ pkg.name }}</span>
+              <span class="font-mono text-slate-400">({{ pkg.code }})</span>
+            </span>
+            {% empty %}
+            <span class="text-xs text-slate-500">No packaging variants assigned.</span>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Linked Regulatory & Compliance Documents -->
+  <section class="bg-white rounded-xl border border-slate-200 overflow-hidden">
+    <div class="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div>
+        <h2 class="text-base font-semibold text-slate-900">Regulatory &amp; Compliance Documents</h2>
+        <p class="text-xs text-slate-500 mt-0.5">
+          Includes published product-mapped SDS, TDS/PDS, Registration Certificates, and packaging-matched DoCs for your assigned countries.
+        </p>
+      </div>
+      {% if linked_documents %}
+      <a href="{% url 'documents_zip' %}?product_id={{ product.pk }}"
+        class="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0f766e] hover:bg-[#0d5e57] text-xs font-semibold text-white shrink-0">
+        Download All as ZIP
+      </a>
+      {% endif %}
+    </div>
+
+    {% if not linked_documents %}
+    <div class="px-6 py-10 text-sm text-slate-500 text-center">
+      No published regulatory documents are available for this product in your assigned countries yet.
+    </div>
+    {% else %}
+    <div class="overflow-x-auto">
+      <table class="w-full text-left border-collapse">
+        <thead>
+          <tr class="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-500">
+            <th scope="col" class="py-3 px-6">Document Type</th>
+            <th scope="col" class="py-3 px-4">Packaging Variant</th>
+            <th scope="col" class="py-3 px-4">Country</th>
+            <th scope="col" class="py-3 px-4">Title / Filename</th>
+            <th scope="col" class="py-3 px-6 text-right">Actions</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100 text-sm">
+          {% for doc in linked_documents %}
+          <tr class="hover:bg-slate-50/80 transition-colors">
+            <td class="py-3 px-6">
+              <div class="font-semibold text-slate-900">{{ doc.doc_type.code }}</div>
+              <div class="text-xs text-slate-500">{{ doc.doc_type.name }}</div>
+            </td>
+            <td class="py-3 px-4 text-xs text-slate-600">
+              {% if doc.package %}{{ doc.package.name }}{% else %}—{% endif %}
+            </td>
+            <td class="py-3 px-4 text-xs text-slate-600">
+              {% if doc.country %}{{ doc.country.name }} ({{ doc.country.code }}){% else %}General{% endif %}
+            </td>
+            <td class="py-3 px-4 text-xs font-mono text-slate-700">{{ doc.title }}</td>
+            <td class="py-3 px-6 text-right whitespace-nowrap space-x-3 text-xs font-semibold">
+              <a href="{% url 'document_preview' doc.pk %}" target="_blank" rel="noopener"
+                class="text-[#0f766e] hover:underline">Preview Inline</a>
+              <a href="{% url 'document_download' doc.pk %}"
+                class="text-slate-700 hover:underline">Download PDF</a>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}
